@@ -80,6 +80,39 @@ do {
 } catch {}
 let total = BusinessReport(projects: [posted], year: Calendar.current.component(.year, from: date)).totals
 check(total.supplierCosts == 135 && total.netInvoiced == 290, "Monthly and annual reports use booked costs")
+// The earnings chart keeps planned milestones in their original year and subtracts issued service fees.
+let reportCalendar = Calendar(identifier: .gregorian)
+func reportDate(_ year: Int, _ month: Int) -> Date {
+    reportCalendar.date(from: DateComponents(year: year, month: month, day: 15))!
+}
+var forecast = estimate
+forecast.plannedStart = reportDate(2030, 11)
+forecast.plannedEnd = reportDate(2031, 2)
+let billing = BillingSchedule(stages: [
+    BillingMilestone(id: milestoneID, percent: 50, name: "Project start"),
+    BillingMilestone(percent: 50, name: "Delivery")
+])
+forecast.billing = billing
+func earnings(_ estimate: Estimate, year: Int, today: Date = reportDate(2031, 1)) -> BusinessEarningsTrend {
+    BusinessEarningsTrend(projects: [Project(id: posted.id, estimate: estimate)], year: year,
+                          calendar: reportCalendar, today: today)
+}
+check(earnings(forecast, year: 2030).expected[10] == 250, "First instalment is planned in November")
+check(earnings(forecast, year: 2031).expected[1] == 250, "Final instalment is planned in February of the next year")
+let issuedMilestone = IssuedInvoice(number: "TEST-FORECAST", issueDate: reportDate(2030, 12), dueDate: nil,
+                                    title: "Instalment", projectName: estimate.title, sender: nil, recipient: nil,
+                                    servicePeriod: "", paymentTerms: "", net: 290, vatRate: 0, vat: 0,
+                                    milestoneID: milestoneID, billingSchedule: billing, billingBasis: 500,
+                                    reimbursedCosts: items)
+forecast.issuedInvoices = [issuedMilestone]
+let forecast2030 = earnings(forecast, year: 2030)
+check(forecast2030.actual[11] == 290 && forecast2030.expected[10] == 0,
+      "Issued instalment appears at its actual date and is removed from its planned month")
+check(earnings(forecast, year: 2031).expected[1] == 250, "Reimbursements do not reduce the remaining instalment")
+let forecast2031 = earnings(forecast, year: 2031, today: reportDate(2031, 2))
+check(forecast2031.actual[0] == 0 && forecast2031.actual[2] == nil && forecast2031.median == 0,
+      "Completed months without invoices count toward the median and future months have no actuals")
+
 var sent = ledger
 sent.issuedInvoices?[0].sentOn = date
 check(!sent.canUndoIssue(sent.issuedInvoices![0]), "Sent invoice retains its ledger entry")

@@ -166,3 +166,85 @@ struct BusinessMonthlyGoals: Codable {
         set { amounts[Self.key(year: year, month: month)] = newValue }
     }
 }
+
+struct BusinessEarningsTrend {
+    let actual: [Decimal?]
+    let median: Decimal?
+    let expected: [Decimal]
+
+    init(projects: [Project], year: Int, calendar: Calendar, today: Date = .now) {
+        let currentYear = calendar.component(.year, from: today)
+        let currentMonth = calendar.component(.month, from: today)
+        let completedMonths = year < currentYear ? 12 : year == currentYear ? currentMonth - 1 : 0
+        var invoiced = Array<Decimal?>(repeating: nil, count: 12)
+        for index in 0..<min(12, completedMonths + (year == currentYear ? 1 : 0)) {
+            invoiced[index] = 0
+        }
+        var expected = Array(repeating: Decimal.zero, count: 12)
+        for project in projects {
+            let estimate = project.estimate
+            for invoice in estimate.issuedInvoices ?? [] {
+                let date = calendar.dateComponents([.year, .month], from: invoice.issueDate)
+                guard date.year == year, let month = date.month else { continue }
+                invoiced[month - 1] = (invoiced[month - 1] ?? 0) + invoice.net
+            }
+            for (date, amount) in Self.remainingMilestones(for: estimate, calendar: calendar) {
+                let components = calendar.dateComponents([.year, .month], from: date)
+                guard components.year == year, let month = components.month else { continue }
+                expected[month - 1] += amount
+            }
+        }
+        actual = invoiced
+        self.expected = expected
+        let history = invoiced.prefix(completedMonths).compactMap { $0 }.sorted()
+        let middle = history.count / 2
+        if history.isEmpty {
+            median = nil
+        } else if history.count.isMultiple(of: 2) {
+            median = (history[middle - 1] + history[middle]) / 2
+        } else {
+            median = history[middle]
+        }
+    }
+
+    private static func remainingMilestones(for estimate: Estimate, calendar: Calendar) -> [(Date, Decimal)] {
+        guard estimate.archivedAt == nil, estimate.currentStatus != .closed, estimate.currentStatus != .invoiced,
+              let start = estimate.plannedStart, let end = estimate.plannedEnd, start <= end else { return [] }
+
+        let billable = estimate.currentBillableNet
+        let remaining = max(0, billable - estimate.effectiveInvoicedTotal(for: nil))
+        guard remaining > 0 else { return [] }
+
+        let accepted = estimate.documents?.first { $0.proposal && $0.id == estimate.acceptedProposalID }
+        let schedule = estimate.issuedInstalment?.billingSchedule ?? estimate.firstInstalment?.billingPlan
+            ?? accepted?.billingPlan ?? estimate.billing
+        let basis = estimate.issuedInstalment?.billingBasis ?? estimate.firstInstalment?.billingNet
+            ?? estimate.approvedBaseNet ?? estimate.calculate().totals.sales
+        guard let schedule, !schedule.stages.isEmpty else { return [(end, remaining)] }
+        guard schedule.valid(net: basis) else { return [] }
+
+        let amounts = schedule.amounts(net: basis)
+        let startDay = calendar.startOfDay(for: start)
+        let endDay = calendar.startOfDay(for: end)
+        let duration = calendar.dateComponents([.day], from: startDay, to: endDay).day ?? 0
+        var milestones = schedule.stages.enumerated().map { index, stage in
+            let offset = duration * index / max(1, schedule.stages.count - 1)
+            let date = schedule.stages.count == 1 ? end
+                : calendar.date(byAdding: .day, value: offset, to: startDay) ?? end
+            let amount = max(0, (amounts[stage.id] ?? 0) - estimate.effectiveInvoicedTotal(for: stage.id))
+            return (date, amount)
+        }
+        // Apply invoices without a matching milestone to the earliest remaining instalments.
+        var difference = remaining - milestones.reduce(0) { $0 + $1.1 }
+        if difference > 0 {
+            milestones.append((end, difference))
+        } else {
+            for index in milestones.indices where difference < 0 {
+                let deduction = min(milestones[index].1, -difference)
+                milestones[index].1 -= deduction
+                difference += deduction
+            }
+        }
+        return milestones.filter { $0.1 > 0 }
+    }
+}

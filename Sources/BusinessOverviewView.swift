@@ -16,6 +16,8 @@ struct BusinessOverviewView: View {
     @State private var month: Int?
     @State private var editingGoal = false
     @State private var hoveredSegment: EarningsSegment?
+    @State private var hoveredMonth: Int?
+    @State private var hiddenChartLayers: Set<EarningsLayer> = []
     @State private var exportError: String?
 
     private var calendar: Calendar {
@@ -187,18 +189,55 @@ struct BusinessOverviewView: View {
     }
 
     private var annualChart: some View {
-        let goals = folder == nil && features.personalGoals ? goals : BusinessMonthlyGoals()
+        let showsGoals = folder == nil && features.personalGoals
+        let goals = showsGoals ? goals : BusinessMonthlyGoals()
+        let layers = EarningsLayer.allCases.filter { $0 != .goal || showsGoals }
+        let showsBars = !hiddenChartLayers.contains(.projects)
         let calendar = calendar
         let labels = calendar.shortStandaloneMonthSymbols
-        let segments = EarningsSegment.year(projects, year: year, calendar: calendar)
+        let segments = showsBars ? EarningsSegment.year(projects, year: year, calendar: calendar) : []
+        let trend = BusinessEarningsTrend(projects: projects, year: year, calendar: calendar)
+        let expected = trend.expected.contains { $0 > 0 }
+        let lines = [
+            EarningsLine(id: .goal, color: .orange, dash: [6, 3],
+                         amounts: (1...12).map { goals[year, $0] }),
+            EarningsLine(id: .actual, color: .primary, dash: [],
+                         amounts: trend.actual),
+            EarningsLine(id: .median, color: .purple, dash: [2, 3],
+                         amounts: Array(repeating: trend.median, count: 12)),
+            EarningsLine(id: .expected, color: .blue, dash: [8, 4],
+                         amounts: trend.expected.map { expected ? $0 : nil })
+        ].filter { !hiddenChartLayers.contains($0.id) && $0.amounts.contains { $0 != nil } }
+        let hasVisibleData = !segments.isEmpty || !lines.isEmpty
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 Text("Monthly earnings").font(.headline)
                 Spacer()
-                if folder == nil && features.personalGoals {
-                    Label("Goal", systemImage: "diamond.fill").foregroundStyle(.orange)
+                if showsGoals {
                     Button("Set monthly goal for year…") { editingGoal = true }
                 }
+                Menu {
+                    ForEach(layers) { layer in
+                        Toggle(layer.title, isOn: Binding(
+                            get: { !hiddenChartLayers.contains(layer) },
+                            set: { visible in
+                                if visible {
+                                    hiddenChartLayers.remove(layer)
+                                } else {
+                                    hiddenChartLayers.insert(layer)
+                                }
+                                hoveredMonth = nil
+                                hoveredSegment = nil
+                            }
+                        ))
+                    }
+                    Divider()
+                    Button("Show all") { hiddenChartLayers.removeAll() }
+                        .disabled(hiddenChartLayers.isDisjoint(with: layers))
+                } label: {
+                    Label("Chart display", systemImage: "line.3.horizontal.decrease.circle")
+                }
+                .fixedSize()
             }
             Chart {
                 ForEach(segments) { segment in
@@ -208,11 +247,19 @@ struct BusinessOverviewView: View {
                         .accessibilityLabel(Text("\(labels[segment.month - 1]) · \(segment.projectName)"))
                         .accessibilityValue(Text(currency(segment.amount)))
                 }
-                ForEach(1...12, id: \.self) { month in
-                    if let goal = goals[year, month] {
-                        PointMark(x: .value("Month", labels[month - 1]),
-                                  y: .value("Goal", NSDecimalNumber(decimal: goal).doubleValue))
-                            .foregroundStyle(.orange).symbol(.diamond)
+                ForEach(lines) { line in
+                    ForEach(line.points) { point in
+                        LineMark(x: .value("Month", labels[point.id]), y: .value(line.id.rawValue, point.value),
+                                 series: .value("Series", "\(line.id.rawValue)-\(point.run)"))
+                            .foregroundStyle(line.color)
+                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, dash: line.dash))
+                        if line.id == .goal || line.id == .actual || (line.id == .expected && point.value > 0) {
+                            PointMark(x: .value("Month", labels[point.id]), y: .value(line.id.rawValue, point.value))
+                                .foregroundStyle(line.color)
+                                .symbolSize(22)
+                                .accessibilityLabel(Text("\(Text(line.id.title)) · \(labels[point.id])"))
+                                .accessibilityValue(Text(currency(line.amounts[point.id] ?? 0)))
+                        }
                     }
                 }
             }
@@ -225,7 +272,12 @@ struct BusinessOverviewView: View {
                               let label: String = proxy.value(atX: pointer.x - geometry[plot].minX),
                               let index = labels.firstIndex(of: label),
                               let value: Double = proxy.value(atY: pointer.y - geometry[plot].minY)
-                        else { hoveredSegment = nil; return }
+                        else {
+                            hoveredMonth = nil
+                            hoveredSegment = nil
+                            return
+                        }
+                        hoveredMonth = index
                         hoveredSegment = segments.first {
                             $0.month == index + 1 && (min($0.start, $0.end)...max($0.start, $0.end)).contains(value)
                         }
@@ -242,15 +294,58 @@ struct BusinessOverviewView: View {
                     }
                 }
             }
-            .frame(height: 180)
+            .frame(height: 230)
+            .opacity(hasVisibleData ? 1 : 0)
+            .allowsHitTesting(hasVisibleData)
+            .accessibilityHidden(!hasVisibleData)
+            .overlay {
+                if !hasVisibleData {
+                    Text("No data for the visible chart layers.").foregroundStyle(.secondary)
+                }
+            }
+            if !lines.isEmpty {
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
+                    GridRow {
+                        ForEach(lines) { line in
+                            Label {
+                                Text(line.id.title)
+                            } icon: {
+                                Capsule().fill(line.color).frame(width: 14, height: 2)
+                            }
+                        }
+                    }
+                    GridRow {
+                        ForEach(lines) { line in
+                            Text(hoveredMonth.flatMap { line.amounts[$0] }.map(currency) ?? "–")
+                                .monospacedDigit()
+                        }
+                    }
+                    .opacity(hoveredMonth == nil ? 0 : 1)
+                    .accessibilityHidden(hoveredMonth == nil)
+                }
+                .font(.caption)
+            }
             HStack(spacing: 6) {
                 if let segment = hoveredSegment, segments.contains(where: { $0.id == segment.id }) {
                     Circle().fill(segment.color).frame(width: 8, height: 8)
                     Text("\(labels[segment.month - 1]) · \(segment.projectName) · \(currency(segment.amount))")
-                } else {
+                } else if let hoveredMonth {
+                    Text(calendar.standaloneMonthSymbols[hoveredMonth])
+                } else if !segments.isEmpty {
                     Text("Hover over a bar segment to see its project and net revenue.").foregroundStyle(.secondary)
                 }
-            }.font(.caption).frame(height: 18)
+            }.font(.caption).frame(height: hasVisibleData ? 18 : 0)
+            VStack(alignment: .leading, spacing: 3) {
+                if lines.contains(where: { $0.id == .median }) {
+                    Text("The median uses completed months in the selected year.")
+                }
+                if lines.contains(where: { $0.id == .expected }) {
+                    Text("Expected invoicing uses remaining net amounts on planned project dates.")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(15)
         .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
@@ -414,5 +509,45 @@ private struct EarningsSegment: Identifiable {
             }
         }
         return result
+    }
+}
+
+private enum EarningsLayer: String, CaseIterable, Identifiable {
+    case goal, actual, median, expected, projects
+
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .goal: "Goal"
+        case .actual: "Net invoiced"
+        case .median: "Monthly median"
+        case .expected: "Expected invoicing"
+        case .projects: "Project bars"
+        }
+    }
+}
+
+private struct EarningsLine: Identifiable {
+    struct Point: Identifiable {
+        let id: Int
+        let run: Int
+        let value: Double
+    }
+
+    let id: EarningsLayer
+    let color: Color
+    let dash: [CGFloat]
+    let amounts: [Decimal?]
+
+    var points: [Point] {
+        var run = 0
+        return amounts.enumerated().compactMap { index, amount in
+            guard let amount else {
+                run += 1
+                return nil
+            }
+            return Point(id: index, run: run, value: NSDecimalNumber(decimal: amount).doubleValue)
+        }
     }
 }

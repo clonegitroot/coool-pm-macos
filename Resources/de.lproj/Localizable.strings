@@ -1369,3 +1369,11 @@
 "AI review complete. The model returned no additional findings." = "KI-Prüfung abgeschlossen. Das Modell hat keine weiteren Auffälligkeiten gemeldet.";
 "Local AI stopped before returning a result." = "Die lokale KI wurde beendet, bevor ein Ergebnis vorlag.";
 "The same position appears in several phases: %@" = "Dieselbe Position kommt in mehreren Phasen vor: %@";
+"Monthly median" = "Monatsmedian";
+"Expected invoicing" = "Erwarteter Rechnungsumsatz";
+"Chart display" = "Diagrammanzeige";
+"Show all" = "Alle anzeigen";
+"Project bars" = "Projektbalken";
+"No data for the visible chart layers." = "Für die sichtbaren Diagrammreihen sind keine Daten vorhanden.";
+"The median uses completed months in the selected year." = "Der Median basiert auf den abgeschlossenen Monaten des ausgewählten Jahres.";
+"Expected invoicing uses remaining net amounts on planned project dates." = "Der erwartete Rechnungsumsatz verteilt die offenen Nettobeträge auf die geplanten Projekttermine.";
