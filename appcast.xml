@@ -4,18 +4,24 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Coool PM</title>
         <item>
-            <title>1.0.2</title>
-            <pubDate>Mon, 23 Nov 2026 13:10:51 +0100</pubDate>
-            <sparkle:version>13</sparkle:version>
-            <sparkle:shortVersionString>1.0.2</sparkle:shortVersionString>
+            <title>1.0.3</title>
+            <pubDate>Tue, 01 Dec 2026 11:51:18 +0100</pubDate>
+            <sparkle:version>14</sparkle:version>
+            <sparkle:shortVersionString>1.0.3</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[Coool PM now checks for updates through GitHub. This bridge release moves existing installations to the new feed automatically. The Apple Silicon installer is available for manual installation on macOS 14 or later.
+            <description sparkle:format="markdown"><![CDATA[### Business overview
+
+- Compare monthly goals, net invoiced revenue, the median of completed months, and expected invoicing.
+- Forecast remaining net instalments from planned project dates and billing schedules, including projects that cross into the next year.
+- Use Chart display to show or hide each line and the project bars.
+
+Apple Silicon · macOS 14 or later · ad-hoc signed tester build.
 ]]></description>
-            <enclosure url="https://github.com/clonegitroot/coool-pm-macos/releases/download/v1.0.2/Coool-PM-1.0.2-arm64.zip" length="15940962" type="application/octet-stream" sparkle:edSignature="CjnznJ8+icyTcLbypXdVCs7SSPBD1mNKaqGTAwqzy8wKPI2mfhurlNSr2LW60Zjg9OLWMeLRAj+rJYvav9R5AA=="></enclosure>
+            <enclosure url="https://github.com/clonegitroot/coool-pm-macos/releases/download/v1.0.3/Coool-PM-1.0.3-arm64.zip" length="15981584" type="application/octet-stream" sparkle:edSignature="kA3EJo5iQBXRP6DXzM/nqgz8MIrF9UmQk7Lgdj4t1MDPwuIzTttWMj1Tl6IEZbNbYFMLPCB3C0TpyhNFu/rmAA=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 1I8woBVG2v6BQL7gjS5lt5UDwM2xFjISaq5IPF/fSyjKXjyGClIzX65VKkdWR0N7aOkTZAApKbwmPgGHt7JcDA==
-length: 1431
+edSignature: TUJ1yol2/fxHzoycFixWoDNyqado0RQKBPcv4uIPOYn3Di3TH8OVD0SsrZLIY/HPd5LvCdlislWtBtNZoEQHBQ==
+length: 1614
 -->
