@@ -88,11 +88,12 @@ struct BusinessProfile: Codable, Equatable {
 }
 
 enum UsageFeature: String, Codable, CaseIterable {
-    case teamPlanning, costControlling, advancedBilling, businessReporting, integrations, personalGoals
+    case teamPlanning, freelancerProposalControls, costControlling, advancedBilling, businessReporting, integrations, personalGoals
 
     var title: String {
         switch self {
         case .teamPlanning: "Team planning"
+        case .freelancerProposalControls: "Freelancer proposal display"
         case .costControlling: "Cost controlling"
         case .advancedBilling: "Advanced billing"
         case .businessReporting: "Detailed business reports"
@@ -103,6 +104,7 @@ enum UsageFeature: String, Codable, CaseIterable {
     var detail: String {
         switch self {
         case .teamPlanning: "Freelancer directory and internal or external crew in calculations."
+        case .freelancerProposalControls: "Choose how freelancers appear in proposals. Requires Team planning. Saved choices still apply."
         case .costControlling: "Internal cost rates, commitments, time tracking, forecasts and DB1/DB2."
         case .advancedBilling: "Split billing schedules, instalments and electronic invoice tools."
         case .businessReporting: "Project breakdowns, contribution margins and financial CSV exports."
@@ -114,6 +116,7 @@ enum UsageFeature: String, Codable, CaseIterable {
 
 struct UsageFeatures: Codable, Equatable {
     var teamPlanning = true
+    var freelancerProposalControls: Bool?
     var costControlling = true
     var advancedBilling = true
     var businessReporting = true
@@ -124,6 +127,7 @@ struct UsageFeatures: Codable, Equatable {
     func enabled(_ feature: UsageFeature) -> Bool {
         switch feature {
         case .teamPlanning: teamPlanning
+        case .freelancerProposalControls: teamPlanning && (freelancerProposalControls ?? true)
         case .costControlling: costControlling
         case .advancedBilling: advancedBilling
         case .businessReporting: businessReporting
@@ -134,6 +138,7 @@ struct UsageFeatures: Codable, Equatable {
     mutating func set(_ feature: UsageFeature, enabled: Bool) {
         switch feature {
         case .teamPlanning: teamPlanning = enabled
+        case .freelancerProposalControls: freelancerProposalControls = enabled ? nil : false
         case .costControlling: costControlling = enabled
         case .advancedBilling: advancedBilling = enabled
         case .businessReporting: businessReporting = enabled

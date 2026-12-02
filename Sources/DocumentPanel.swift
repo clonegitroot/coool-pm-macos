@@ -500,7 +500,7 @@ struct DocumentPanel: View {
     }
 
     private var serviceFees: [PhaseFee] {
-        if !options.invoice { return ClientDocument.fees(for: estimate) }
+        if !options.invoice { return ClientDocument.fees(for: estimate, forProposal: true) }
         let changeFees = estimate.approvedChanges.map { PhaseFee(name: $0.title, amount: $0.net, items: []) }
         let label: String
         let original: Decimal
@@ -582,7 +582,8 @@ struct DocumentPanel: View {
             let data = try output(document, pdf: pdf)
             try data.write(to: url, options: .atomic)
             let record = ExportedDocument(filename: url.lastPathComponent, data: data, date: document.date, proposal: !options.invoice,
-                                          net: netAmount, phaseFees: fees, rateTerms: document.rateTerms, billingPlan: billingPlan,
+                                          net: netAmount, phaseFees: options.invoice ? fees : ClientDocument.fees(for: estimate),
+                                          rateTerms: document.rateTerms, billingPlan: billingPlan,
                                           billingNet: stage == nil ? nil : billingNet, milestoneID: stage?.id,
                                           exportVersion: exportName.version, costBudget: options.invoice ? nil : CostBudget(estimate),
                                           calculationInputs: options.invoice ? nil : estimate.calculationBasis,

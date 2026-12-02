@@ -62,6 +62,9 @@ Browse client organizations in the Contacts hub, then open a client to see its p
 ### Freelancers
 
 Find crew by name or role and see their day rates and contact details.
+With Team Planning enabled, choose **Add freelancer…** in an estimate phase. The saved day rate fills in the supplier cost and selling rate, which you can edit independently.
+
+For each freelancer, choose whether the proposal scope shows the role, the name, both, or neither. You can turn these controls off under **Settings → Features → Freelancer proposal display**. They require Team Planning and are off by default for Solo creative.
 
 ![Freelancer directory with fictional crew members, production roles, and day rates](docs/screenshots/freelancers.webp)
 
@@ -79,7 +82,7 @@ Review issued invoices, payments, and the remaining balance as the project moves
 
 ## Get started
 
-Download the [Apple Silicon tester installer](https://github.com/clonegitroot/coool-pm-macos/releases/tag/v1.0.3) for macOS 14 or later, or build from source below. The tester installer is ad-hoc signed and unnotarized. See the [installation guide](docs/INSTALL.md) for opening it on macOS. Local AI requires Apple Silicon.
+Download the [Apple Silicon tester installer](https://github.com/clonegitroot/coool-pm-macos/releases/tag/v1.0.4) for macOS 14 or later, or build from source below. The tester installer is ad-hoc signed and unnotarized. See the [installation guide](docs/INSTALL.md) for opening it on macOS. Local AI requires Apple Silicon.
 
 ### Let Claude or Codex help
 

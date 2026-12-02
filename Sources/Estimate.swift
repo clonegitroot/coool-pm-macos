@@ -104,6 +104,24 @@ enum PhaseOption: String, Codable, CaseIterable {
 }
 
 struct Entry: Identifiable, Codable {
+    enum ProposalDisplay: String, CaseIterable, Codable {
+        case roleOnly, roleAndName, nameOnly, hidden
+
+        var title: String {
+            switch self {
+            case .roleOnly: return "Role only"
+            case .roleAndName: return "Role and name"
+            case .nameOnly: return "Name only"
+            case .hidden: return "Hide from proposal"
+            }
+        }
+    }
+
+    struct FreelancerReference: Codable {
+        let id: UUID
+        let name: String
+    }
+
     var id = UUID()
     var name = ""
     var pricing = Pricing.producer
@@ -114,9 +132,28 @@ struct Entry: Identifiable, Codable {
     var cost: Decimal = 0
     var pricingPresetID: UUID?
     var pricingLabel: String?
+    var freelancer: FreelancerReference?
+    var freelancerProposalDisplay: ProposalDisplay?
+
+    static func crew(for person: Freelancer, locale: Locale) -> Entry {
+        let role = person.role.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Entry(
+            name: role.isEmpty ? AppLanguage.text("Freelance crew", fallback: "Freelance crew", locale: locale) : role,
+            pricing: .crew,
+            rate: person.dayRate,
+            cost: person.dayRate,
+            freelancer: FreelancerReference(id: person.id, name: person.name)
+        )
+    }
 
     func pricingTitle(in locale: Locale) -> String {
         pricingLabel ?? AppLanguage.text(pricing.titleKey, fallback: pricing.titleKey, locale: locale)
+    }
+
+    func costLineTitle(in locale: Locale) -> String {
+        let role = name.isEmpty ? pricingTitle(in: locale) : name
+        guard let freelancer else { return role }
+        return "\(role) · \(freelancer.name)"
     }
 }
 

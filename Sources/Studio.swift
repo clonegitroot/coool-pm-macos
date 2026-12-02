@@ -77,6 +77,7 @@ struct SheetView: View {
     @Environment(\.locale) private var locale
     @Binding var estimate: Estimate
     let clients: [Client]
+    let freelancers: [Freelancer]
     let assignProjectNumber: () -> Void
     let saveDocuments: (Estimate) throws -> Void
     let recordInvoice: (String?, (String, Estimate) throws -> IssuedInvoice) throws -> Void
@@ -84,6 +85,7 @@ struct SheetView: View {
     @State private var structuredInvoice: IssuedInvoice?
     @State private var tab = ProjectTab.overview
     @State private var expandedPhases: Set<UUID> = []
+    @State private var freelancerPhaseID: UUID?
     @AppStorage("localAIEnabled") private var localAIEnabled = false
     @State private var showingAI = false
     @State private var showingExport = false
@@ -369,6 +371,9 @@ struct SheetView: View {
                                     HStack(spacing: 16) {
                                         if entry.name.isEmpty { Text(entry.pricingTitle(in: locale)) }
                                         else { Text(entry.name) }
+                                        if let freelancer = entry.freelancer {
+                                            Text(freelancer.name).font(.caption).foregroundStyle(.secondary)
+                                        }
                                         Spacer()
                                         Text(entry.quantity.formatted(.number.locale(locale))).monospacedDigit()
                                     }
@@ -434,8 +439,35 @@ struct SheetView: View {
                                     }
                                     ForEach($phase.entries) { $line in
                                         GridRow {
-                                            TextField("Role or item", text: $line.name).frame(minWidth: 120)
-                                            ProjectPricingPicker(entry: $line).frame(width: 155)
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                TextField("Role or item", text: $line.name)
+                                                if let freelancer = line.freelancer {
+                                                    Text(freelancer.name)
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }.frame(minWidth: 120)
+                                            if line.freelancer != nil {
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    Text(line.pricingTitle(in: locale))
+                                                    if features.enabled(.freelancerProposalControls) {
+                                                        Picker("Proposal display", selection: Binding(
+                                                            get: { line.freelancerProposalDisplay ?? .roleOnly },
+                                                            set: { line.freelancerProposalDisplay = $0 }
+                                                        )) {
+                                                            ForEach(Entry.ProposalDisplay.allCases, id: \.self) { display in
+                                                                Text(LocalizedStringKey(display.title)).tag(display)
+                                                            }
+                                                        }
+                                                        .labelsHidden()
+                                                        .accessibilityLabel("Proposal display")
+                                                        .controlSize(.small)
+                                                        .help("Applies when role and item names are included in the proposal.")
+                                                    }
+                                                }.frame(width: 155, alignment: .leading)
+                                            } else {
+                                                ProjectPricingPicker(entry: $line).frame(width: 155)
+                                            }
                                             amount("Quantity", $line.quantity)
                                             if line.pricing.supportsDayLength {
                                                 TextField("Hours per day", value: Binding(get: { line.effectiveHoursPerDay }, set: { line.hoursPerDay = min(24, max(0.25, $0)) }), format: .number)
@@ -454,6 +486,23 @@ struct SheetView: View {
                                 }
                                 HStack {
                                     Button("Add item", systemImage: "plus") { phase.entries.append(Entry()) }
+                                    if features.teamPlanning {
+                                        let phaseID = phase.id
+                                        Button("Add freelancer…", systemImage: "person.badge.plus") {
+                                            freelancerPhaseID = phaseID
+                                        }
+                                        .popover(isPresented: Binding(
+                                            get: { freelancerPhaseID == phaseID },
+                                            set: { if !$0 && freelancerPhaseID == phaseID { freelancerPhaseID = nil } }
+                                        )) {
+                                            CalculationFreelancerPicker(people: freelancers) { person in
+                                                freelancerPhaseID = nil
+                                                guard !estimate.calculationLocked, features.teamPlanning,
+                                                      let index = estimate.phases.firstIndex(where: { $0.id == phaseID }) else { return }
+                                                estimate.phases[index].entries.append(.crew(for: person, locale: locale))
+                                            }
+                                        }
+                                    }
                                     Spacer()
                                     if phase.entries.isEmpty && !estimate.hasActivity(in: phase.id) {
                                         Button("Remove empty phase") { estimate.phases.removeAll { $0.id == phase.id } }

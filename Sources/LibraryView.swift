@@ -378,7 +378,7 @@ struct LibraryView: View {
                 projectDrafts[project.id]?.estimate ?? projects.first { $0.id == project.id }?.estimate ?? project.estimate
             }, set: { updated in
                 editProject(Project(id: project.id, estimate: updated))
-            }), clients: clients, assignProjectNumber: {
+            }), clients: clients, freelancers: freelancers, assignProjectNumber: {
                 assignProjectNumber(to: project.id)
             }, saveDocuments: { updated in
                 try commitProject(Project(id: project.id, estimate: updated))

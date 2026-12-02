@@ -438,7 +438,7 @@ private struct SupplierBookingEditor: View {
                     })) {
                         Text("Additional cost").tag(UUID?.none)
                         ForEach(costLines) { line in
-                            Text(line.name.isEmpty ? line.pricingTitle(in: locale) : line.name).tag(Optional(line.id))
+                            Text(line.costLineTitle(in: locale)).tag(Optional(line.id))
                         }
                         if !privateLines.isEmpty {
                             Section("Private cost estimates") {

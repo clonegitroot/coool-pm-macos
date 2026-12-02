@@ -59,7 +59,9 @@ struct UsageFeaturesSettings: View {
                         Text(LocalizedStringKey(feature.title))
                         Text(LocalizedStringKey(feature.detail)).font(.caption).foregroundStyle(.secondary)
                     }
-                }.help(LocalizedStringKey(feature.detail))
+                }
+                .disabled(feature == .freelancerProposalControls && !features.teamPlanning)
+                .help(LocalizedStringKey(feature.detail))
             }
         }
         .sheet(isPresented: $choosingProfile) {
@@ -83,6 +85,7 @@ struct UsageFeaturesSettings: View {
 struct ProjectFeaturesView: View {
     @Binding var overrides: UsageFeatureOverrides?
     let defaults: UsageFeatures
+    @Environment(\.locale) private var locale
     @State private var showingFeatures = false
 
     var body: some View {
@@ -94,7 +97,7 @@ struct ProjectFeaturesView: View {
             }
             .buttonStyle(.borderless)
             .popover(isPresented: $showingFeatures, arrowEdge: .bottom) {
-                featureControls
+                featureControls.environment(\.locale, locale)
             }
             Spacer(minLength: 0)
         }
@@ -115,7 +118,8 @@ struct ProjectFeaturesView: View {
                         updated.set(feature, enabled: value)
                         overrides = updated.isEmpty ? nil : updated
                     })) {
-                        Text(defaults.enabled(feature) ? "Default · On" : "Default · Off").tag(Bool?.none)
+                        Text(LocalizedStringKey(defaults.enabled(feature) ? "Default · On" : "Default · Off"))
+                            .tag(Bool?.none)
                         Text("On").tag(Optional(true))
                         Text("Off").tag(Optional(false))
                     } label: { Text(LocalizedStringKey(feature.title)) }

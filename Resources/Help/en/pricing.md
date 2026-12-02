@@ -2,6 +2,10 @@
 
 Open **Estimate** and generate Pre-Production, Production, Post-Production, and Data-Handling phases, or add your own. Each phase supports multiple people and items, quantities, rates, costs, and relevant day lengths.
 
+With **Team Planning** enabled, choose **Add freelancer…** in a phase and search by name or role. The new external crew line starts at one day, with the saved day rate copied to both the selling rate and the supplier cost. Edit the selling rate for your quote and the supplier cost under **Cost / unit** when Cost Controlling is enabled. Library rate changes apply to future selections.
+
+With **Freelancer proposal display** enabled in **Settings → Features**, choose **Role only**, **Role and name**, **Name only**, or **Hide from proposal** on each freelancer line. The controls require Team planning and are off in the Solo creative profile. Saved choices still apply when the controls are off. They affect the scope details when **Include role and item names** is enabled in the proposal export. Hidden freelancers still contribute to the quoted fee.
+
 | Method | Selling calculation | Cost treatment | Rebate |
 | --- | --- | --- | --- |
 | Own progressive | Your eligible days advance the configured tiers | Internal | Included |

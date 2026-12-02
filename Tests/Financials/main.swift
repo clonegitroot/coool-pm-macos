@@ -12,6 +12,58 @@ let key = LibraryKey.generate()
 VaultSession.shared.unlock(key)
 let db = try ProjectDatabase(url: directory.appendingPathComponent("fixture.sqlite"), vaultKey: key)
 let date = Date()
+var freelancer = Freelancer(name: "Fictional freelancer", role: "Camera operator", dayRate: 650)
+var crewLine = Entry.crew(for: freelancer, locale: Locale(identifier: "en_IE"))
+check(crewLine.quantity == 1 && crewLine.rate == 650 && crewLine.cost == 650, "Crew defaults to one day at the library rate")
+crewLine.quantity = 1.5
+crewLine.rate = 800
+var crewEstimate = Estimate()
+crewEstimate.phases = [Phase(entries: [crewLine])]
+try db.saveFreelancer(freelancer)
+let crewProject = try db.insert(Project(id: UUID(), estimate: crewEstimate))
+freelancer.dayRate = 900
+try db.saveFreelancer(freelancer)
+try db.deleteFreelancer(id: freelancer.id)
+let storedCrew = try db.project(id: crewProject.id)!.estimate
+let storedLine = storedCrew.phases[0].entries[0]
+let crewTotals = storedCrew.calculate().totals
+check(storedLine.freelancer?.id == freelancer.id && storedLine.freelancer?.name == freelancer.name,
+      "Saved crew identity survives changes to the library")
+check(crewTotals.sales == 1200 && crewTotals.external == 975 && crewTotals.db1 == 225, "Crew rates feed sales and external costs independently")
+check(ClientDocument.fees(for: storedCrew).first?.items == ["Camera operator"], "Client fees include the role without the private contact name")
+let proposalLabels: [(Entry.ProposalDisplay?, [String])] = [
+    (nil, ["Camera operator"]),
+    (.roleOnly, ["Camera operator"]),
+    (.roleAndName, ["Camera operator · Fictional freelancer"]),
+    (.nameOnly, ["Fictional freelancer"]),
+    (.hidden, [])
+]
+for (display, labels) in proposalLabels {
+    var proposal = storedCrew
+    proposal.phases[0].entries[0].freelancerProposalDisplay = display
+    let restored = try JSONDecoder().decode(Estimate.self, from: JSONEncoder().encode(proposal))
+    let fees = ClientDocument.fees(for: restored, forProposal: true)
+    check(fees.first?.items == labels && fees.first?.amount == 1200, "Proposal display changes the description while preserving the amount")
+    check(ClientDocument.fees(for: restored).first?.items == ["Camera operator"], "Invoice descriptions retain the existing role")
+}
+var bookedCrew = storedCrew
+let crewInvoice = ProjectFile(kind: .supplier, name: "fictional-crew-invoice.txt", data: Data())
+bookedCrew.files = [crewInvoice]
+try bookedCrew.book(SupplierBooking(supplier: freelancer.name, reference: "TEST-CREW", amount: 700,
+                                   phaseID: bookedCrew.phases[0].id, lineID: storedLine.id), fileID: crewInvoice.id)
+let crewCosts = bookedCrew.costs(for: nil)
+check(crewCosts.actual.external == 700 && crewCosts.forecast.external == 975,
+      "A linked supplier invoice contributes actual cost while the unbilled balance stays in the forecast")
+let crewArchive = try JSONDecoder().decode(LibraryArchive.self, from: JSONEncoder().encode(db.archive()))
+let restoredDB = try ProjectDatabase(url: directory.appendingPathComponent("restore.sqlite"), vaultKey: key)
+try restoredDB.replaceLibrary(crewArchive)
+let restoredLine = try restoredDB.project(id: crewProject.id)?.estimate.phases.first?.entries.first
+check(restoredLine?.freelancer?.id == freelancer.id && restoredLine?.cost == 650, "Backup restore retains the freelancer link and agreed cost")
+let oldLine = try JSONDecoder().decode(Entry.self, from: Data("""
+{"id":"00000000-0000-0000-0000-000000000001","name":"Crew","pricing":"Crew","quantity":1,"rate":650,"cost":650}
+""".utf8))
+check(oldLine.freelancer == nil, "Existing crew lines decode without a freelancer reference")
+
 var estimate = Estimate()
 estimate.title = "Fictional test production"
 estimate.phases = [Phase(name: "Production", entries: [Entry(name: "Service", pricing: .fee, quantity: 1, rate: 500)])]

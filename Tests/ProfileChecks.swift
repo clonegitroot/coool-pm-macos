@@ -6,6 +6,17 @@ func runProfileChecks() throws {
     precondition(UsageProfile.solo.features.costControlling == false)
     precondition(UsageProfile.manager.features.personalGoals == false)
     precondition(UsageProfile.allCases.allSatisfy { !$0.features.integrations })
+    precondition(!UsageProfile.solo.features.enabled(.freelancerProposalControls))
+    precondition(UsageProfile.producer.features.enabled(.freelancerProposalControls))
+    var features = UsageFeatures.full
+    features.set(.freelancerProposalControls, enabled: false)
+    let restoredFeatures = try JSONDecoder().decode(UsageFeatures.self, from: JSONEncoder().encode(features))
+    precondition(!restoredFeatures.enabled(.freelancerProposalControls))
+    features.set(.freelancerProposalControls, enabled: true)
+    features.set(.teamPlanning, enabled: false)
+    precondition(!features.enabled(.freelancerProposalControls))
+    features.set(.teamPlanning, enabled: true)
+    precondition(features.enabled(.freelancerProposalControls))
 
     var overrides = UsageFeatureOverrides()
     overrides.set(.teamPlanning, enabled: true)
@@ -14,6 +25,9 @@ func runProfileChecks() throws {
     precondition(!UsageFeatures.full.resolving(overrides).costControlling)
     overrides.set(.teamPlanning, enabled: nil)
     precondition(!UsageProfile.solo.features.resolving(overrides).teamPlanning)
+    overrides.set(.teamPlanning, enabled: false)
+    precondition(!UsageFeatures.full.resolving(overrides).enabled(.freelancerProposalControls))
+    overrides.set(.teamPlanning, enabled: nil)
 
     var estimate = Estimate()
     estimate.phases = [Phase(entries: [Entry(pricing: .team, quantity: 2, rate: 500, cost: 300),

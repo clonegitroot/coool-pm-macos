@@ -78,6 +78,56 @@ struct AgreementField: View {
     }
 }
 
+struct CalculationFreelancerPicker: View {
+    let people: [Freelancer]
+    let select: (Freelancer) -> Void
+    @Environment(\.locale) private var locale
+    @State private var search = ""
+
+    var body: some View {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let active = people.filter { $0.archivedAt == nil }
+        let matches = active.filter {
+            query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.role.localizedCaseInsensitiveContains(query)
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Search freelancers", text: $search)
+                .textFieldStyle(.roundedBorder)
+            if matches.isEmpty {
+                if active.isEmpty {
+                    Text("Add an active freelancer in Contacts to use them here.")
+                } else {
+                    Text("No matching freelancers")
+                }
+            } else {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(matches) { person in
+                            Button { select(person) } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(person.name)
+                                        if !person.role.isEmpty {
+                                            Text(person.role).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    Text(person.dayRate.formatted(.currency(code: "EUR").locale(locale)))
+                                        .monospacedDigit()
+                                }
+                                .padding(6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }.frame(maxHeight: 240)
+            }
+        }.padding(12).frame(width: 355)
+    }
+}
+
 struct FreelancerDirectory: View {
     let people: [Freelancer]
     let save: (Freelancer) throws -> Void

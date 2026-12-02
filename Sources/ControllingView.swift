@@ -96,14 +96,14 @@ struct ControllingView: View {
                             let planned = cents(line.cost * line.quantity)
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(line.name.isEmpty ? line.pricingTitle(in: locale) : line.name)
+                                    Text(line.costLineTitle(in: locale))
                                     Text(closed ? "Complete" : (line.externalCost ? "Supplier cost" : "Internal cost"))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Text((expected ?? planned).formatted(.currency(code: "EUR"))).monospacedDigit()
                                 Button("Edit cost…") {
-                                    costDraft = CostLineDraft(id: line.id, title: line.name.isEmpty ? line.pricingTitle(in: locale) : line.name,
+                                    costDraft = CostLineDraft(id: line.id, title: line.costLineTitle(in: locale),
                                                               planned: planned, external: line.externalCost,
                                                               commitment: expected ?? planned, complete: closed)
                                 }

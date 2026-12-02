@@ -2,6 +2,10 @@
 
 Unter **Kalkulation** kannst du die Standardphasen Pre-Production, Production, Post-Production und Data-Handling erzeugen oder eigene Phasen anlegen. Jede Phase unterstützt mehrere Personen und Positionen mit Mengen, Verkaufs- und Kostensätzen sowie gegebenenfalls Tageslängen.
 
+Aktiviere die Teamplanung und wähle in einer Phase **Freelancer hinzufügen …**. Du kannst nach Name oder Rolle suchen. Die neue Position für externe Mitarbeit startet mit einem Tag. Der gespeicherte Tagessatz wird als Verkaufssatz und als Lieferantenkosten übernommen. Passe den Verkaufssatz für dein Angebot an. Bei aktiviertem Kostencontrolling kannst du auch die Kosten pro Einheit ändern. Änderungen des Tagessatzes in den Kontakten gelten für künftige Auswahlen.
+
+Aktiviere unter **Einstellungen → Funktionen** die **Freelancer-Anzeige im Angebot** und wähle pro Freelancer **Nur Rolle**, **Rolle und Name**, **Nur Name** oder **Im Angebot ausblenden**. Die Optionen erfordern die Teamplanung und sind im Solo-Profil standardmäßig aus. Gespeicherte Einstellungen gelten weiterhin. Die Auswahl gilt für die Leistungsbeschreibung, wenn Rollen und Positionen beim Angebotsexport angezeigt werden. Auch ausgeblendete Freelancer fließen in das Angebotshonorar ein.
+
 ## Die sieben Berechnungsmethoden
 
 - **Eigenleistung · gestaffelt:** Eigene Tage durchlaufen die hinterlegte Staffel. Nur diese Tage verwenden die progressiven Sätze.

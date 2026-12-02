@@ -126,13 +126,24 @@ struct ClientDocument {
     }
     var locale: Locale { Locale(identifier: german ? "de_DE" : "en_IE") }
 
-    static func fees(for estimate: Estimate) -> [PhaseFee] {
+    static func fees(for estimate: Estimate, forProposal: Bool = false) -> [PhaseFee] {
         let result = estimate.calculate()
         return estimate.billablePhases.map { phase in
             PhaseFee(name: phase.name, amount: result.phases[phase.id] ?? 0,
-                     items: phase.entries.filter { !$0.name.isEmpty }.map { entry in
-                         if let hours = entry.hoursPerDay, entry.pricing.supportsDayLength { return entry.name + " (" + hours.formatted() + " h)" }
-                         return entry.name
+                     items: phase.entries.compactMap { entry in
+                         var title = entry.name
+                         if forProposal, let freelancer = entry.freelancer {
+                             switch entry.freelancerProposalDisplay ?? .roleOnly {
+                             case .roleOnly: break
+                             case .roleAndName:
+                                 title = [entry.name, freelancer.name].filter { !$0.isEmpty }.joined(separator: " · ")
+                             case .nameOnly: title = freelancer.name
+                             case .hidden: return nil
+                             }
+                         }
+                         guard !title.isEmpty else { return nil }
+                         if let hours = entry.hoursPerDay, entry.pricing.supportsDayLength { return title + " (" + hours.formatted() + " h)" }
+                         return title
                      }, scopes: phase.scopes, deliverables: phase.deliverables, startDate: phase.startDate, endDate: phase.endDate)
         }
     }

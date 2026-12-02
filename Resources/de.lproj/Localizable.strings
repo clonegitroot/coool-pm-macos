@@ -9,6 +9,16 @@
 "Actual days" = "Tatsächliche Tage";
 "Actual to date" = "Bisheriges Ist";
 "Add item" = "Position hinzufügen";
+"Add freelancer…" = "Freelancer hinzufügen …";
+"Proposal display" = "Anzeige im Angebot";
+"Role only" = "Nur Rolle";
+"Role and name" = "Rolle und Name";
+"Name only" = "Nur Name";
+"Hide from proposal" = "Im Angebot ausblenden";
+"Applies when role and item names are included in the proposal." = "Gilt, wenn Rollen und Positionen im Angebot angezeigt werden.";
+"Freelance crew" = "Freie Mitarbeit";
+"Add an active freelancer in Contacts to use them here." = "Füge in den Kontakten einen aktiven Freelancer hinzu, um ihn hier auszuwählen.";
+"No matching freelancers" = "Keine passenden Freelancer";
 "Add milestone" = "Meilenstein hinzufügen";
 "Add phase" = "Phase hinzufügen";
 "Additional cost" = "Zusatzkosten";
@@ -1002,6 +1012,8 @@
 "Project manager" = "Projektmanagement";
 "All features" = "Alle Funktionen";
 "Team planning" = "Teamplanung";
+"Freelancer proposal display" = "Freelancer-Anzeige im Angebot";
+"Choose how freelancers appear in proposals. Requires Team planning. Saved choices still apply." = "Lege fest, wie Freelancer in Angeboten erscheinen. Erfordert Teamplanung. Gespeicherte Einstellungen gelten weiterhin.";
 "Cost controlling" = "Kostencontrolling";
 "Advanced billing" = "Erweiterte Abrechnung";
 "Detailed business reports" = "Detaillierte Geschäftsberichte";
