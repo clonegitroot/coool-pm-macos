@@ -24,7 +24,7 @@ struct ContactsHub<ClientContent: View, FreelancerContent: View>: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 240)
+                    .fixedSize()
                 }
             }
             .padding(.horizontal, 24)
