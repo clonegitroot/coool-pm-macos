@@ -4,23 +4,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Coool PM</title>
         <item>
-            <title>1.0.4</title>
-            <pubDate>Wed, 02 Dec 2026 15:32:45 +0100</pubDate>
-            <sparkle:version>15</sparkle:version>
-            <sparkle:shortVersionString>1.0.4</sparkle:shortVersionString>
+            <title>1.0.5</title>
+            <pubDate>Fri, 04 Dec 2026 17:44:13 +0100</pubDate>
+            <sparkle:version>16</sparkle:version>
+            <sparkle:shortVersionString>1.0.5</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[## Coool PM 1.0.4
-
-- Add active freelancers to an estimate phase directly from Contacts. Their saved day rate fills in the supplier cost and selling rate.
-- Choose how each freelancer appears on proposals: role only, role and name, name only, or hidden. The controls are optional in Settings and require Team Planning.
-- Localize the project-features popover in German.
-- Update the English and German help and document the workflow in the README.
+            <description sparkle:format="markdown"><![CDATA[The Clients/Freelancers selector now lines up with the add button in Contacts, including in German.
 ]]></description>
-            <enclosure url="https://github.com/clonegitroot/coool-pm-macos/releases/download/v1.0.4/Coool-PM-1.0.4-arm64.zip" length="16042260" type="application/octet-stream" sparkle:edSignature="Wkz/oEhP5rVWjfaOggWb/MDXTPowXghGpiwAV4xDbQzqS5Nf2vMvVOwA+6U/8quRHmBSGXtaNR19M9D0BM9DAg=="></enclosure>
+            <enclosure url="https://github.com/clonegitroot/coool-pm-macos/releases/download/v1.0.5/Coool-PM-1.0.5-arm64.zip" length="16042654" type="application/octet-stream" sparkle:edSignature="pinJA7LE59J4NTsQl7LVr0efI+8rzPjkVd2/rKH62e2ApfmyUCqeNiOIJhz7qBFMtwgChhsMefBipslS1gVdDw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: xxqlRdlQ/qWMJbxHmPDXwqN2c3/5YZSjPp7tyUlyeUa2KK+YJhu0t71/XhHFUWS23hlJd7SS2t6dkiwBSUl4DQ==
-length: 1664
+edSignature: v5ijDp2ntf58zl6sIHgt/KIiLPaOvSie/CfYHMSwPLrPoanEeuniEXlMfdCBJhqS+GOue5aKnuXiucEdKaPMAA==
+length: 1316
 -->
