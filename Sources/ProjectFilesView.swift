@@ -79,6 +79,7 @@ struct ProjectFilesView: View {
                         ForEach(importedProposals) { importedRow($0) }
                     }
                 }
+                AdministratorRevisionsView(estimate: estimate)
                 GroupBox("Supplier invoices") {
                     VStack(spacing: 0) {
                         if supplierFiles.isEmpty {
@@ -165,8 +166,10 @@ struct ProjectFilesView: View {
                     }
                 }
             }
+            AdministratorDocumentButton(estimate: estimate, document: .exported(document.id),
+                                        title: document.filename, proposal: document.proposal)
             fileMenu(data: document.data, name: document.filename) {
-                if !accepted && document.sentOn == nil {
+                if estimate.canDiscardDraft(document) {
                     Button("Discard draft…", role: .destructive) { discardCandidate = document }
                 }
                 if document.sentOn != nil && !accepted {
@@ -207,11 +210,24 @@ struct ProjectFilesView: View {
                     .disabled(estimate.invoicedCostIDs.contains(booking?.externalCostID ?? file.id))
             } else {
                 let accepted = file.accepted != nil
-                Text(accepted ? "Accepted" : "Sent").font(.caption).foregroundStyle(accepted ? Color.green : Color.secondary)
-                Button(accepted ? "Undo acceptance" : "Mark accepted") {
-                    guard let index = estimate.files?.firstIndex(where: { $0.id == file.id }) else { return }
-                    estimate.files?[index].accepted = accepted ? nil : .now
+                Text(accepted ? "Accepted" : (file.markedUnsent == true ? "Not sent" : "Sent"))
+                    .font(.caption).foregroundStyle(accepted ? Color.green : Color.secondary)
+                if file.markedUnsent == true {
+                    Button("Mark sent") {
+                        guard let index = estimate.files?.firstIndex(where: { $0.id == file.id }) else { return }
+                        estimate.files?[index].markedUnsent = nil
+                        estimate.files?[index].sentOn = .now
+                    }
+                } else {
+                    Button(accepted ? "Undo acceptance" : "Mark accepted") {
+                        guard let index = estimate.files?.firstIndex(where: { $0.id == file.id }) else { return }
+                        estimate.files?[index].accepted = accepted ? nil : .now
+                    }
                 }
+            }
+            if file.kind != .supplier {
+                AdministratorDocumentButton(estimate: estimate, document: .imported(file.id),
+                                            title: file.name, proposal: file.kind == .proposal)
             }
             fileMenu(data: file.data, name: file.name) {
                 if file.kind == .proposal && file.markedUnsent != true && file.id != estimate.acceptedProposalID {

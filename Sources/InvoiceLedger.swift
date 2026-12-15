@@ -143,6 +143,9 @@ extension Estimate {
     func canUndoIssue(_ invoice: IssuedInvoice) -> Bool {
         invoice.sentOn == nil && invoice.acceptedOn == nil && invoice.payments.isEmpty &&
         invoice.sourceFileID == nil && invoice.correctionOf == nil &&
+        !(administratorHistory ?? []).contains {
+            $0.document == .issued(invoice.id) && ($0.before.sent || $0.before.accepted)
+        } &&
         !(issuedInvoices ?? []).contains { $0.correctionOf == invoice.id }
     }
 
@@ -181,7 +184,7 @@ extension Estimate {
 
     var invoiceIntake: [ProjectFile] {
         let recorded = Set((issuedInvoices ?? []).compactMap(\.sourceFileID))
-        let files = (files ?? []).filter { $0.kind == .sent }
+        let files = (files ?? []).filter { $0.kind == .sent && $0.markedUnsent != true }
         let exports = (documents ?? []).filter { !$0.proposal && $0.sentOn != nil }.map {
             ProjectFile(id: $0.id, kind: .sent, name: $0.filename, data: $0.data, accepted: $0.acceptedOn)
         }

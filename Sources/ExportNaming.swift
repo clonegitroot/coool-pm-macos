@@ -56,10 +56,21 @@ extension Estimate {
         invoice ? milestoneID?.uuidString ?? "invoice" : "proposal"
     }
 
+    var proposalExportHistory: [ExportedDocument] {
+        let originals = (documents ?? []).filter(\.proposal)
+        let originalIDs = Set(originals.map(\.id))
+        return originals + (administratorRevisions ?? []).flatMap(\.documents).filter { !originalIDs.contains($0.id) }
+    }
+
+    func canDiscardDraft(_ document: ExportedDocument) -> Bool {
+        document.id != acceptedProposalID && document.sentOn == nil && document.acceptedOn == nil &&
+            !(issuedInvoices ?? []).contains { $0.sourceFileID == document.id } &&
+            !(administratorHistory ?? []).contains { $0.document == .exported(document.id) && $0.before.accepted } &&
+            !(administratorRevisions ?? []).contains { $0.documents.contains { $0.id == document.id } }
+    }
+
     mutating func discardDraft(_ id: UUID) {
-        guard let document = documents?.first(where: { $0.id == id }), document.id != acceptedProposalID,
-              document.sentOn == nil, document.acceptedOn == nil,
-              !(issuedInvoices ?? []).contains(where: { $0.sourceFileID == id }) else { return }
+        guard let document = documents?.first(where: { $0.id == id }), canDiscardDraft(document) else { return }
         let key = seriesKey(invoice: !document.proposal, milestoneID: document.milestoneID)
         let latest = ExportNaming.latestVersion(in: documents ?? [], invoice: !document.proposal, milestoneID: document.milestoneID)
         var history = discardedExportVersions ?? [:]

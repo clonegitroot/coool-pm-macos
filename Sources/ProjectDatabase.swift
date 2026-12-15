@@ -256,6 +256,21 @@ final class ProjectDatabase {
         }
     }
 
+    func saveAdministratorChange(projectID: UUID, document: AdministratorDocument,
+                                 expected: AdministratorDocumentState, change: AdministratorChange,
+                                 reason: String, authorize: () throws -> Void) throws -> Project {
+        try directoryTransaction {
+            try authorize()
+            guard var project = try project(id: projectID), project.estimate.archivedAt == nil else {
+                throw LibraryError(description: "The project is unavailable.")
+            }
+            try project.estimate.applyAdministratorChange(change, to: document, expected: expected, reason: reason)
+            let saved = try save(project)
+            try authorize()
+            return saved
+        }
+    }
+
     @discardableResult
     func insert(_ project: Project) throws -> Project {
         try numberedWrite(project, sql: "INSERT INTO projects VALUES (?,?)")

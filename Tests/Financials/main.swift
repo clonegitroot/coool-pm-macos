@@ -64,6 +64,171 @@ let oldLine = try JSONDecoder().decode(Entry.self, from: Data("""
 """.utf8))
 check(oldLine.freelancer == nil, "Existing crew lines decode without a freelancer reference")
 
+var cumulative = Estimate()
+cumulative.schedule = .standard
+let optionalPhase = Phase(name: "Optional work", entries: [Entry(quantity: 2), Entry(pricing: .override)], option: .pending)
+cumulative.phases = [
+    Phase(entries: [Entry(quantity: 2.5), Entry(pricing: .override), Entry(pricing: .crew, quantity: 3)]),
+    optionalPhase
+]
+check(cumulative.changeOrderStartingDays == 2.5, "Only eligible base days count before approval")
+cumulative.countOverrides = true
+let proposalFile = ProjectFile(kind: .proposal, name: "fixture.pdf", data: Data())
+cumulative.files = [proposalFile]
+try cumulative.acceptImportedProposal(proposalFile.id, net: 3000)
+cumulative.schedule = .unconfigured
+cumulative.phases = []
+cumulative.countOverrides = false
+check(cumulative.changeOrderStartingDays == 3.5 && cumulative.rateTiers == Schedule.standard.tiers,
+      "The accepted snapshot supplies the rates and eligible days")
+
+let firstQuote = ChangeOrder.DayRateQuote(startingDays: cumulative.changeOrderStartingDays, addedDays: 1.5, tiers: cumulative.rateTiers)
+check(firstQuote.net == 1250 && firstQuote.days(inTier: 0) == 0.5 && firstQuote.days(inTier: 1) == 1,
+      "Only the new fraction on each side of the tier boundary is charged")
+let quotedOrder = ChangeOrder(sourcePhaseID: nil, title: "Rated work", notes: "", phase: Phase(entries: []),
+                              net: firstQuote.net, dayRateQuote: firstQuote)
+var convertedOption = optionalPhase
+convertedOption.id = UUID()
+convertedOption.option = nil
+let legacyOption = ChangeOrder(sourcePhaseID: optionalPhase.id, title: "Optional work", notes: "",
+                               phase: convertedOption, net: 2000)
+let declinedOrder = ChangeOrder(sourcePhaseID: nil, title: "Declined work", notes: "", phase: Phase(entries: []),
+                                net: firstQuote.net, dayRateQuote: firstQuote)
+cumulative.changeOrders = [quotedOrder, legacyOption, declinedOrder]
+cumulative.decideChange(id: declinedOrder.id, status: .declined)
+check(cumulative.changeOrderStartingDays == 3.5 && cumulative.currentBillableNet == 3000,
+      "Pending and declined changes leave the base days and billable net unchanged")
+cumulative.decideChange(id: quotedOrder.id, status: .approved)
+let nextQuote = ChangeOrder.DayRateQuote(startingDays: cumulative.changeOrderStartingDays, addedDays: 2, tiers: cumulative.rateTiers)
+check(nextQuote.startingDays == 5 && nextQuote.net == 1600 && cumulative.currentBillableNet == 4250,
+      "The next quote continues from approved days and billing adds only the saved fee")
+cumulative.decideChange(id: legacyOption.id, status: .approved)
+let savedCumulative = try JSONDecoder().decode(Estimate.self, from: JSONEncoder().encode(cumulative))
+check(savedCumulative.changeOrderStartingDays == 8 && savedCumulative.changeOrders?[1].dayRateQuote == nil,
+      "Converted options count their eligible days once and legacy changes decode without a quote")
+check(savedCumulative.changeOrders?.first?.dayRateQuote?.startingDays == 3.5 &&
+      savedCumulative.changeOrders?.first?.dayRateQuote?.net == 1250 &&
+      savedCumulative.approvedBaseNet == 3000 && savedCumulative.currentBillableNet == 6250,
+      "Later approvals and persistence preserve the original quote and approved base fee")
+
+func expectAdministratorRejection(_ message: String, _ operation: () throws -> Void) {
+    do {
+        try operation()
+        preconditionFailure(message)
+    } catch is LibraryError {
+        // The rejected command must also leave its project and administrator history untouched.
+    } catch {
+        preconditionFailure("Unexpected administrator error: \(error)")
+    }
+}
+
+var adminEstimate = savedCumulative
+let billingDate = Calendar.current.startOfDay(for: date)
+let billingFile = InvoiceArtifact(filename: "immutable.pdf", data: Data([1, 2, 3]))
+let invoiceFixture = IssuedInvoice(number: "ADMIN-FIXTURE", issueDate: billingDate, dueDate: nil, title: "Test invoice",
+    projectName: "Fictional approval", sender: nil, recipient: nil, servicePeriod: "", paymentTerms: "",
+    net: 500, vatRate: 0, vat: 0, files: [billingFile], sentOn: billingDate, acceptedOn: billingDate,
+    payments: [InvoicePayment(date: billingDate, amount: 25)])
+adminEstimate.issuedInvoices = [invoiceFixture]
+let adminProject = try db.insert(Project(id: UUID(), estimate: adminEstimate))
+let importedRecord = AdministratorDocument.imported(proposalFile.id)
+let invoiceRecord = AdministratorDocument.issued(invoiceFixture.id)
+let initialApproval = adminEstimate.administratorState(for: importedRecord)!
+let initialInvoice = adminEstimate.administratorState(for: invoiceRecord)!
+
+func changeAsAdministrator(_ document: AdministratorDocument, _ expected: AdministratorDocumentState,
+                           _ change: AdministratorChange, authorize: () throws -> Void = {}) throws -> Estimate {
+    try db.saveAdministratorChange(projectID: adminProject.id, document: document, expected: expected,
+                                   change: change, reason: "Fixture correction", authorize: authorize).estimate
+}
+
+expectAdministratorRejection("An issued invoice must block direct reopening") {
+    _ = try changeAsAdministrator(importedRecord, initialApproval, .reopen(asSent: true))
+}
+var authorizationChecks = 0
+expectAdministratorRejection("A session expiring during save must roll back the document and audit entry") {
+    _ = try changeAsAdministrator(importedRecord, initialApproval, .createRevision) {
+        authorizationChecks += 1
+        if authorizationChecks == 2 { throw LibraryError(description: "Expired test session") }
+    }
+}
+let afterRollback = try db.project(id: adminProject.id)!.estimate
+check(afterRollback.administratorHistory == nil && afterRollback.administratorRevisions == nil,
+      "Expired authorization rolls back all changes")
+let createdRevision = try changeAsAdministrator(importedRecord, initialApproval, .createRevision)
+let originalRevision = createdRevision.administratorRevisions!.first!
+check(createdRevision.approvedBaseNet == 3000 && originalRevision.calculation.rateTiers == Schedule.standard.tiers,
+      "A revision copies the approved calculation and leaves the billing basis intact")
+var draftRevision = createdRevision.revisionDraft(originalRevision)
+draftRevision.phases[0].entries[0].quantity = 7
+var updatedRevision = originalRevision
+updatedRevision.calculation = draftRevision.calculationInputs
+let revisionExport = ExportedDocument(filename: "revision_v02.docx", data: Data([4, 5, 6]), date: date,
+    proposal: true, net: draftRevision.calculate().totals.sales, phaseFees: [], exportVersion: 2,
+    calculationInputs: draftRevision.calculationInputs)
+updatedRevision.documents = [revisionExport]
+let revisionSaved = try changeAsAdministrator(importedRecord, initialApproval,
+    .saveRevision(updatedRevision, previousVersion: originalRevision.version))
+check(revisionSaved.documents?.contains { $0.id == revisionExport.id } != true &&
+      revisionSaved.approvedBaseNet == 3000 && revisionSaved.administratorRevisions?.first?.documents.first?.id == revisionExport.id,
+      "Revision exports remain separate from the active billing basis")
+expectAdministratorRejection("A stale revision editor must not overwrite the saved revision") {
+    _ = try changeAsAdministrator(importedRecord, initialApproval,
+        .saveRevision(updatedRevision, previousVersion: originalRevision.version))
+}
+let clearedInvoice = try changeAsAdministrator(invoiceRecord, initialInvoice,
+    .dates(sent: false, sentOn: nil, acceptedOn: nil))
+let ledgerInvoice = clearedInvoice.issuedInvoices!.first!
+check(ledgerInvoice.sentOn == nil && ledgerInvoice.acceptedOn == nil && ledgerInvoice.paid == 25 &&
+      ledgerInvoice.number == invoiceFixture.number && ledgerInvoice.net == 500 &&
+      ledgerInvoice.files.first?.data == billingFile.data,
+      "Invoice status correction preserves number, payments, amounts and original bytes")
+var formerlySentInvoice = ledgerInvoice
+formerlySentInvoice.payments = []
+check(!clearedInvoice.canUndoIssue(formerlySentInvoice),
+      "Clearing dates cannot send a previously sent invoice through the void-before-sending workflow")
+expectAdministratorRejection("A stale status editor must not overwrite the corrected dates") {
+    _ = try changeAsAdministrator(invoiceRecord, initialInvoice, .dates(sent: true, sentOn: date, acceptedOn: nil))
+}
+let clearedState = clearedInvoice.administratorState(for: invoiceRecord)!
+let restoredInvoice = try changeAsAdministrator(invoiceRecord, clearedState,
+    .dates(sent: true, sentOn: billingDate, acceptedOn: billingDate))
+check(restoredInvoice.administratorHistory?.last?.before == clearedState &&
+      restoredInvoice.administratorHistory?.last?.after == initialInvoice &&
+      restoredInvoice.invoiceNetTotal == 500 && restoredInvoice.invoicePaymentsTotal == 25,
+      "The administrator audit records both statuses and dates without affecting ledger totals")
+let reversal = IssuedInvoice(number: "ADMIN-REVERSAL", issueDate: billingDate, dueDate: nil, title: "Test correction",
+    projectName: "Fictional approval", sender: nil, recipient: nil, servicePeriod: "", paymentTerms: "",
+    net: -500, vatRate: 0, vat: 0, correctionOf: invoiceFixture.id, correctionReason: "Fixture correction")
+var correctedProject = try db.project(id: adminProject.id)!
+try correctedProject.estimate.validateInvoice(reversal)
+correctedProject.estimate.issuedInvoices?.append(reversal)
+try db.save(correctedProject)
+let reopenedImport = try changeAsAdministrator(importedRecord, initialApproval, .reopen(asSent: true))
+check(!reopenedImport.calculationLocked && reopenedImport.administratorState(for: importedRecord)?.sent == true &&
+      reopenedImport.calculationInputs.rateTiers == Schedule.standard.tiers &&
+      reopenedImport.documents?.first(where: { $0.id == revisionExport.id })?.data == revisionExport.data &&
+      reopenedImport.changeOrders?.first?.dayRateQuote?.net == 1250 &&
+      reopenedImport.invoiceNetTotal == 0 && reopenedImport.invoicePaymentsTotal == 25,
+      "Reopening after correction restores the snapshot, exposes revision exports and preserves the ledger and quotes")
+
+var exportedFixture = Estimate()
+exportedFixture.schedule = .standard
+let exportedProposal = ExportedDocument(filename: "approved.docx", data: Data([7, 8, 9]), date: date,
+    proposal: true, net: 900, phaseFees: [], calculationInputs: exportedFixture.calculationInputs)
+exportedFixture.documents = [exportedProposal]
+exportedFixture.acceptProposal(exportedProposal.id)
+exportedFixture.schedule = .unconfigured
+let exportedRecord = AdministratorDocument.exported(exportedProposal.id)
+let approvedState = exportedFixture.administratorState(for: exportedRecord)!
+try exportedFixture.applyAdministratorChange(.reopen(asSent: false), to: exportedRecord, expected: approvedState, reason: "Reopen fixture")
+check(!exportedFixture.calculationLocked && exportedFixture.currentStatus == .inquiry &&
+      exportedFixture.rateTiers == Schedule.standard.tiers && exportedFixture.documents?.first?.data == exportedProposal.data &&
+      exportedFixture.administratorHistory?.last?.before.accepted == true &&
+      exportedFixture.administratorState(for: exportedRecord)?.sent == false &&
+      exportedFixture.canDiscardDraft(exportedFixture.documents!.first!) == false,
+      "Reopening an exported approval as Draft restores editability and keeps the original document")
+
 var estimate = Estimate()
 estimate.title = "Fictional test production"
 estimate.phases = [Phase(name: "Production", entries: [Entry(name: "Service", pricing: .fee, quantity: 1, rate: 500)])]

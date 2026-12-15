@@ -55,6 +55,7 @@ struct ProjectFile: Identifiable, Codable {
     var booking: SupplierBooking?
     var proposalNet: Decimal?
     var markedUnsent: Bool?
+    var sentOn: Date?
 }
 
 struct TimeRecord: Identifiable, Codable {
@@ -166,6 +167,7 @@ extension Estimate {
         manualBudget = nil
         files?[index].proposalNet = net
         files?[index].markedUnsent = nil
+        files?[index].accepted = .now
         acceptedProposalID = id
     }
     mutating func acceptProposal(_ id: UUID) {
@@ -174,7 +176,9 @@ extension Estimate {
         lockedCalculationInputs = documents?[index].calculationInputs ?? calculationInputs
         manualBudget = nil
         acceptedProposalID = id
-        if documents?[index].sentOn == nil { documents?[index].sentOn = .now }
+        let now = Date()
+        if documents?[index].sentOn == nil { documents?[index].sentOn = now }
+        documents?[index].acceptedOn = now
     }
     mutating func setProposalSent(_ id: UUID, isSent: Bool, at date: Date = .now) {
         guard acceptedProposalID != id else { return }
@@ -182,6 +186,7 @@ extension Estimate {
             documents?[index].sentOn = isSent ? date : nil
         } else if let index = files?.firstIndex(where: { $0.id == id && $0.kind == .proposal }) {
             files?[index].markedUnsent = isSent ? nil : true
+            files?[index].sentOn = isSent ? date : nil
         }
     }
     var linkedExternalCostIDs: Set<UUID> {
@@ -313,5 +318,238 @@ extension Estimate {
         cleaned.supplier = vendor
         cleaned.reference = number
         files?[index].booking = cleaned
+    }
+}
+
+enum AdministratorDocument: Hashable, Codable {
+    case exported(UUID)
+    case imported(UUID)
+    case issued(UUID)
+
+    var id: UUID {
+        switch self {
+        case .exported(let id), .imported(let id), .issued(let id): id
+        }
+    }
+}
+
+struct AdministratorDocumentState: Codable, Equatable {
+    let sent: Bool
+    let sentOn: Date?
+    let accepted: Bool
+    let acceptedOn: Date?
+}
+
+enum AdministratorAction: String, Codable {
+    case dates = "Correct document status"
+    case reopenSent = "Revoke approval and return to Sent"
+    case reopenDraft = "Revoke approval and return to Draft"
+    case createRevision = "Create proposal revision"
+    case saveRevision = "Save proposal revision"
+}
+
+struct AdministratorHistoryEntry: Identifiable, Codable {
+    var id = UUID()
+    let date: Date
+    let document: AdministratorDocument
+    let action: AdministratorAction
+    let reason: String
+    let before: AdministratorDocumentState
+    let after: AdministratorDocumentState
+    var revisionID: UUID?
+    var previousRevisionNet: Decimal?
+    var revisionNet: Decimal?
+}
+
+struct AdministratorProposalRevision: Identifiable, Codable {
+    var id = UUID()
+    let source: AdministratorDocument
+    var version = UUID()
+    var calculation: CalculationInputs
+    var drafts: [String: DocumentDraft]?
+    var numbers: [String: String]?
+    var documents: [ExportedDocument] = []
+}
+
+enum AdministratorChange {
+    case dates(sent: Bool, sentOn: Date?, acceptedOn: Date?)
+    case reopen(asSent: Bool)
+    case createRevision
+    case saveRevision(AdministratorProposalRevision, previousVersion: UUID)
+
+    var action: AdministratorAction {
+        switch self {
+        case .dates: .dates
+        case .reopen(let asSent): asSent ? .reopenSent : .reopenDraft
+        case .createRevision: .createRevision
+        case .saveRevision: .saveRevision
+        }
+    }
+}
+
+extension Estimate {
+    /// Historical exports and imports may establish a billing dependency before a ledger entry exists.
+    var hasInvoicesDependingOnApproval: Bool {
+        let issued = issuedInvoices ?? []
+        let corrected = Set(issued.compactMap(\.correctionOf))
+        if issued.contains(where: { $0.correctionOf == nil && !corrected.contains($0.id) }) { return true }
+        let recorded = Set(issued.compactMap(\.sourceFileID))
+        return (documents ?? []).contains {
+            !$0.proposal && !recorded.contains($0.id) && ($0.sentOn != nil || $0.milestoneID != nil)
+        } || (files ?? []).contains {
+            $0.kind == .sent && $0.markedUnsent != true && !recorded.contains($0.id)
+        }
+    }
+
+    func administratorState(for record: AdministratorDocument) -> AdministratorDocumentState? {
+        switch record {
+        case .exported(let id):
+            guard let item = documents?.first(where: { $0.id == id }) else { return nil }
+            return AdministratorDocumentState(sent: item.sentOn != nil, sentOn: item.sentOn,
+                accepted: item.proposal ? acceptedProposalID == id : item.acceptedOn != nil, acceptedOn: item.acceptedOn)
+        case .imported(let id):
+            guard let item = files?.first(where: { $0.id == id }), item.kind != .supplier else { return nil }
+            return AdministratorDocumentState(sent: item.markedUnsent != true, sentOn: item.sentOn,
+                accepted: item.kind == .proposal ? acceptedProposalID == id : item.accepted != nil, acceptedOn: item.accepted)
+        case .issued(let id):
+            guard let item = issuedInvoices?.first(where: { $0.id == id }) else { return nil }
+            return AdministratorDocumentState(sent: item.sentOn != nil, sentOn: item.sentOn,
+                accepted: item.acceptedOn != nil, acceptedOn: item.acceptedOn)
+        }
+    }
+
+    mutating func applyAdministratorChange(_ change: AdministratorChange, to record: AdministratorDocument,
+                                           expected: AdministratorDocumentState, reason: String, now: Date = .now) throws {
+        let reason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reason.isEmpty else { throw LibraryError(description: "Enter a reason for this change.") }
+        guard let before = administratorState(for: record), before == expected else {
+            throw LibraryError(description: "The document changed. Open the administrator controls again.")
+        }
+        let isProposal = documents?.contains { $0.id == record.id && $0.proposal } == true ||
+            files?.contains { $0.id == record.id && $0.kind == .proposal } == true
+        var revisionID: UUID?
+        var priorNet: Decimal?
+        var revisionNet: Decimal?
+        switch change {
+        case let .dates(sent, sentOn, acceptedOn):
+            let day = Calendar.current.startOfDay(for:)
+            let sentDate = sent ? sentOn : nil
+            let acceptance = isProposal ? before.acceptedOn : acceptedOn
+            guard (sent == (sentDate != nil)),
+                  sent || acceptedOn == nil,
+                  !isProposal || (acceptedOn == nil && (sent || !before.accepted)),
+                  acceptance.map({ accepted in sentDate.map { day(accepted) >= day($0) } ?? false }) ?? true else {
+                throw LibraryError(description: "Check the document status and dates.")
+            }
+            setAdministratorDates(for: record, sent: sent, sentOn: sentDate, acceptedOn: acceptedOn, isProposal: isProposal)
+        case .reopen(let asSent):
+            guard isProposal, acceptedProposalID == record.id, !hasInvoicesDependingOnApproval else {
+                throw LibraryError(description: "This proposal still has invoices that depend on its approval.")
+            }
+            let proposalDate = before.sentOn ?? documents?.first(where: { $0.id == record.id })?.date ?? now
+            let previousStatus = currentStatus
+            restoreCalculation(calculationBasis)
+            acceptedProposalID = nil
+            lockedCalculationInputs = nil
+            manualBudget = nil
+            if [.accepted, .offered, .inquiry, .invoiced].contains(previousStatus) { status = asSent ? .offered : .inquiry }
+            setAdministratorDates(for: record, sent: asSent, sentOn: asSent ? proposalDate : nil,
+                                      acceptedOn: nil, isProposal: true, clearProposalAcceptance: true)
+            // Expose exported revisions for ordinary approval once the old billing basis is released.
+            let exported = (administratorRevisions ?? []).filter { $0.source == record }.flatMap(\.documents)
+            let currentIDs = Set((documents ?? []).map(\.id))
+            if !exported.isEmpty { documents = (documents ?? []) + exported.filter { !currentIDs.contains($0.id) } }
+        case .createRevision:
+            guard isProposal, acceptedProposalID == record.id, hasInvoicesDependingOnApproval,
+                  !(administratorRevisions ?? []).contains(where: { $0.source == record }) else {
+                throw LibraryError(description: "A proposal revision is already available or the approval can be reopened.")
+            }
+            let revision = AdministratorProposalRevision(source: record, calculation: calculationBasis, drafts: documentDrafts, numbers: documentNumbers)
+            revisionID = revision.id
+            administratorRevisions = (administratorRevisions ?? []) + [revision]
+        case let .saveRevision(revision, previousVersion):
+            guard isProposal, acceptedProposalID == record.id, revision.source == record,
+                  let index = administratorRevisions?.firstIndex(where: { $0.id == revision.id }),
+                  let previous = administratorRevisions?[index], previous.version == previousVersion,
+                  revision.documents.allSatisfy(\.proposal),
+                  revision.documents.starts(with: previous.documents, by: { $0.id == $1.id }) else {
+                throw LibraryError(description: "The proposal revision changed. Open it again before saving.")
+            }
+            let addedExports = revision.documents.dropFirst(previous.documents.count)
+            let existingIDs = Set((documents ?? []).map(\.id) + (administratorRevisions ?? []).flatMap { $0.documents.map(\.id) })
+            guard Set(addedExports.map(\.id)).count == addedExports.count,
+                  addedExports.allSatisfy({ !existingIDs.contains($0.id) }) else {
+                throw LibraryError(description: "The proposal revision changed. Open it again before saving.")
+            }
+            var updated = revision
+            updated.documents = previous.documents + addedExports
+            updated.version = UUID()
+            revisionID = updated.id
+            priorNet = revisionDraft(previous).calculate().totals.sales
+            revisionNet = revisionDraft(updated).calculate().totals.sales
+            administratorRevisions?[index] = updated
+        }
+        guard let after = administratorState(for: record) else {
+            throw LibraryError(description: "The document changed. Open the administrator controls again.")
+        }
+        if case .dates = change, before == after {
+            throw LibraryError(description: "There are no status changes to save.")
+        }
+        let entry = AdministratorHistoryEntry(date: now, document: record, action: change.action, reason: reason,
+                                              before: before, after: after, revisionID: revisionID,
+                                              previousRevisionNet: priorNet, revisionNet: revisionNet)
+        administratorHistory = (administratorHistory ?? []) + [entry]
+    }
+
+    private mutating func setAdministratorDates(for record: AdministratorDocument, sent: Bool, sentOn: Date?,
+                                                 acceptedOn: Date?, isProposal: Bool,
+                                                 clearProposalAcceptance: Bool = false) {
+        switch record {
+        case .exported(let id):
+            guard let index = documents?.firstIndex(where: { $0.id == id }) else { return }
+            documents?[index].sentOn = sent ? sentOn : nil
+            if !isProposal || clearProposalAcceptance { documents?[index].acceptedOn = acceptedOn }
+        case .imported(let id):
+            guard let index = files?.firstIndex(where: { $0.id == id }) else { return }
+            files?[index].markedUnsent = sent ? nil : true
+            files?[index].sentOn = sent ? sentOn : nil
+            if !isProposal || clearProposalAcceptance { files?[index].accepted = acceptedOn }
+        case .issued(let id):
+            guard let index = issuedInvoices?.firstIndex(where: { $0.id == id }) else { return }
+            issuedInvoices?[index].sentOn = sent ? sentOn : nil
+            issuedInvoices?[index].acceptedOn = acceptedOn
+        }
+    }
+
+    mutating func restoreCalculation(_ inputs: CalculationInputs) {
+        phases = inputs.phases
+        schedule = inputs.schedule
+        customTiers = inputs.customTiers
+        appliedDayRateName = inputs.appliedDayRateName
+        countOverrides = inputs.countOverrides
+        projectRebatePercent = inputs.projectRebatePercent
+        clientRebatePercent = inputs.clientRebatePercent
+    }
+
+    func revisionDraft(_ revision: AdministratorProposalRevision) -> Estimate {
+        var draft = Estimate()
+        draft.title = title
+        draft.projectNumber = projectNumber
+        draft.client = client
+        draft.clientID = clientID
+        draft.clientNumber = clientNumber
+        draft.endClientID = endClientID
+        draft.proposalContactID = proposalContactID
+        draft.purchaseOrder = purchaseOrder
+        draft.plannedStart = plannedStart
+        draft.plannedEnd = plannedEnd
+        draft.restoreCalculation(revision.calculation)
+        draft.documentDrafts = revision.drafts
+        draft.documentNumbers = revision.numbers
+        draft.documents = revision.documents
+        let key = seriesKey(invoice: false, milestoneID: nil)
+        draft.discardedExportVersions = [key: max(discardedExportVersions?[key] ?? 0,
+            ExportNaming.latestVersion(in: proposalExportHistory, invoice: false, milestoneID: nil))]
+        return draft
     }
 }

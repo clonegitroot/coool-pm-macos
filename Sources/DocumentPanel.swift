@@ -10,6 +10,7 @@ struct DocumentPanel: View {
     let recordInvoice: (String?, (String, Estimate) throws -> IssuedInvoice) throws -> Void
     var startWithInvoice = false
     var fixedKind = false
+    var saveBeforeWritingExport = false
     @AppStorage("documentLanguage") private var defaultLanguage = AppLanguage.german
     @State private var showText = false
     @State private var showOptions = false
@@ -464,7 +465,7 @@ struct DocumentPanel: View {
     private func naming(for document: ClientDocument) -> ExportNaming {
         ExportNaming(date: document.date, invoice: document.invoice, reference: reference.wrappedValue,
                      project: estimate.title, invoiceName: document.invoiceName, milestone: stage,
-                     schedule: billingPlan, history: estimate.documents ?? [], pdf: pdf,
+                     schedule: billingPlan, history: document.invoice ? (estimate.documents ?? []) : estimate.proposalExportHistory, pdf: pdf,
                      previousVersion: estimate.discardedExportVersions?[estimate.seriesKey(invoice: document.invoice, milestoneID: stage?.id)] ?? 0)
     }
     private var configured: ClientDocument {
@@ -580,7 +581,7 @@ struct DocumentPanel: View {
         guard let url = destination(exportName.filename) else { return }
         do {
             let data = try output(document, pdf: pdf)
-            try data.write(to: url, options: .atomic)
+            if !saveBeforeWritingExport { try data.write(to: url, options: .atomic) }
             let record = ExportedDocument(filename: url.lastPathComponent, data: data, date: document.date, proposal: !options.invoice,
                                           net: netAmount, phaseFees: options.invoice ? fees : ClientDocument.fees(for: estimate),
                                           rateTerms: document.rateTerms, billingPlan: billingPlan,
@@ -592,6 +593,7 @@ struct DocumentPanel: View {
             if stage != nil, updated.firstInstalment == nil { updated.billing = billingPlan }
             updated.documents = (updated.documents ?? []) + [record]
             try saveDocuments(updated)
+            if saveBeforeWritingExport { try data.write(to: url, options: .atomic) }
             error = ""
         } catch { self.error = error.localizedDescription }
     }

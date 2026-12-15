@@ -82,7 +82,9 @@ Review issued invoices, payments, and the remaining balance as the project moves
 
 ## Get started
 
-Download the [Apple Silicon tester installer](https://github.com/clonegitroot/coool-pm-macos/releases/tag/v1.0.5) for macOS 14 or later, or build from source below. The tester installer is ad-hoc signed and unnotarized. See the [installation guide](docs/INSTALL.md) for opening it on macOS. Local AI requires Apple Silicon.
+**New in 1.0.6.** Price change orders using cumulative project day rates, review the saved calculation after proposal approval, and use Touch ID Administrator Mode to correct document status or create proposal revisions. Administrator Mode locks after five minutes without an administrator action.
+
+Download the [Apple Silicon tester installer](https://github.com/clonegitroot/coool-pm-macos/releases/tag/v1.0.6) for macOS 14 or later, or build from source below. The tester installer is ad-hoc signed and unnotarized. See the [installation guide](docs/INSTALL.md) for opening it on macOS. Local AI requires Apple Silicon.
 
 ### Let Claude or Codex help
 

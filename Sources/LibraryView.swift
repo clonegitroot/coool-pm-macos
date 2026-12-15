@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct LibraryView: View {
     let beginFreshSetup: () -> Void
+    @ObservedObject var administrator: AdministratorSession
     private enum Destination { case project, contacts, business }
     @State private var contactArea = ContactArea.clients
     @State private var newClientDraft: Client?
@@ -386,6 +387,9 @@ struct LibraryView: View {
                 try recordInvoice(projectID: project.id, preferredNumber: number, make: make)
             }, referenceProjects: projects.filter { $0.id != project.id })
             .environment(\.usageFeatures, features.resolving((projectDrafts[project.id]?.estimate ?? project.estimate).featureOverrides))
+            .environment(\.administratorControls, AdministratorControls(session: administrator, clients: clients, freelancers: freelancers) {
+                try commitAdministratorChange(projectID: project.id, document: $0, expected: $1, change: $2, reason: $3)
+            })
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 ProjectFeaturesView(overrides: Binding(get: {
                     (projectDrafts[project.id]?.estimate ?? project.estimate).featureOverrides
@@ -618,6 +622,23 @@ struct LibraryView: View {
         }
     }
 
+    private func commitAdministratorChange(projectID: UUID, document: AdministratorDocument, expected: AdministratorDocumentState,
+                                           change: AdministratorChange, reason: String) throws -> Estimate {
+        try administrator.requireUnlocked()
+        try refreshExternalProjects()
+        guard projectDrafts[projectID] == nil else {
+            throw LibraryError(description: "Save or discard this project’s pending edits before applying an administrator change.")
+        }
+        guard let database, let index = projects.firstIndex(where: { $0.id == projectID }) else {
+            throw LibraryError(description: "The project is unavailable.")
+        }
+        let stored = try database.saveAdministratorChange(projectID: projectID, document: document, expected: expected,
+            change: change, reason: reason, authorize: administrator.requireUnlocked)
+        projects[index] = stored
+        administrator.recordSuccess()
+        return stored.estimate
+    }
+
     private func saveProject(_ updated: Project) throws {
         guard let database, let index = projects.firstIndex(where: { $0.id == updated.id }) else {
             throw LibraryError(description: "The project is unavailable.")
@@ -625,7 +646,13 @@ struct LibraryView: View {
         var project = updated
         let client = clients.first { $0.id == project.estimate.clientID }
         if client?.folder(project.estimate.folderID) == nil { project.estimate.folderID = nil }
-        project.estimate.preserveApprovedCalculation(from: projects[index].estimate)
+        let saved = projects[index].estimate
+        guard project.estimate.administratorHistory?.last?.id == saved.administratorHistory?.last?.id else {
+            throw LibraryError(description: "Administrator changes were saved. Review the current project before saving again.")
+        }
+        project.estimate.preserveApprovedCalculation(from: saved)
+        project.estimate.administratorHistory = saved.administratorHistory
+        project.estimate.administratorRevisions = saved.administratorRevisions
         do {
             projects[index] = try database.save(project, ifVersionIs: libraryVersion)
         } catch {

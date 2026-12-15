@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 @main
 struct Studio: App {
     @StateObject private var access = LibraryAccess()
+    @StateObject private var administrator = AdministratorSession()
     @NSApplicationDelegateAdaptor(BackupQuitDelegate.self) private var backupQuitDelegate
     @AppStorage("appLanguage") private var language = AppLanguage.system
     @AppStorage("appAppearance") private var appearance = AppAppearance.system
@@ -17,7 +18,10 @@ struct Studio: App {
     }
     var body: some Scene {
         Window("Coool PM", id: "library") {
-            VaultGate(access: access) { LibraryView(beginFreshSetup: access.beginFreshSetup) }.environment(\.locale, language.locale).tint(accent).accentColor(accent)
+            VaultGate(access: access) {
+                LibraryView(beginFreshSetup: access.beginFreshSetup, administrator: administrator)
+                    .safeAreaInset(edge: .top, spacing: 0) { AdministratorIndicator(session: administrator) }
+            }.modifier(AdministratorLifecycle(session: administrator, libraryOpen: access.stage == .open)).environment(\.locale, language.locale).tint(accent).accentColor(accent)
                 .preferredColorScheme(appearance.scheme)
                 #if canImport(Sparkle)
                 .task { _ = AppUpdates.shared }
@@ -29,6 +33,16 @@ struct Studio: App {
                 ProjectSaveCommands(locale: language.locale)
                 BackupCommands(locale: language.locale)
                 LibraryCommands(locale: language.locale)
+                CommandMenu("Administrator") {
+                    Button("Unlock Administrator Mode…") {
+                        Task {
+                            do { try await administrator.authenticate() }
+                            catch { administrator.menuError = error.localizedDescription }
+                        }
+                    }.disabled(access.stage != .open || administrator.isActive || administrator.authenticating)
+                    Button("Lock now") { administrator.lock() }
+                        .disabled(!administrator.isActive && !administrator.authenticating)
+                }
                 HelpCommands(locale: language.locale)
                 #if canImport(Sparkle)
                 AppUpdateCommands()
@@ -82,6 +96,7 @@ struct SheetView: View {
     let saveDocuments: (Estimate) throws -> Void
     let recordInvoice: (String?, (String, Estimate) throws -> IssuedInvoice) throws -> Void
     var referenceProjects: [Project] = []
+    var calculationOnly = false
     @State private var structuredInvoice: IssuedInvoice?
     @State private var tab = ProjectTab.overview
     @State private var expandedPhases: Set<UUID> = []
@@ -115,6 +130,11 @@ struct SheetView: View {
     }
 
     var body: some View {
+        if calculationOnly { editableCalculation }
+        else { projectBody }
+    }
+
+    private var projectBody: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 17) {
                 HStack {
@@ -346,8 +366,12 @@ struct SheetView: View {
 
     private var lockedCalculation: some View {
         let result = estimate.calculate()
-        let phaseBudgets = estimate.budget?.phases ?? estimate.billablePhases.map {
-            CostBudget.PhaseBudget(phase: $0, sales: result.phases[$0.id] ?? 0)
+        let basis = estimate.calculationBasis
+        let withOptions = estimate.calculate(includingPendingOptions: true)
+        let savedPhases = estimate.budget?.phases ?? []
+        let language = locale.language.languageCode?.identifier ?? "en"
+        let phases = basis.phases + savedPhases.map(\.phase).filter { saved in
+            !basis.phases.contains { $0.id == saved.id }
         }
         return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
@@ -356,37 +380,95 @@ struct SheetView: View {
                         Label("Calculation locked", systemImage: "lock.fill").font(.headline)
                         Text("The approved proposal fixes the base fee and scope. Use change orders for any adjustments.")
                             .foregroundStyle(.secondary)
-                        LabeledContent("Approved base fee", value: euros(estimate.approvedBaseNet ?? result.totals.sales))
+                        LabeledContent("Approved base fee", value: lockedCurrency(estimate.approvedBaseNet ?? result.totals.sales))
                         if result.rebate > 0 {
-                            LabeledContent("Rebate applied", value: euros(result.rebate))
+                            LabeledContent("Rebate applied", value: lockedCurrency(result.rebate))
                         }
                     }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ForEach(phaseBudgets) { budget in
+                GroupBox("My day rates") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let name = basis.appliedDayRateName { Text(name).fontWeight(.medium) }
+                        RateTierSummary(tiers: basis.rateTiers)
+                        if basis.countOverrides {
+                            Label("Count my fixed-rate days toward tiers", systemImage: "checkmark")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                }
+                ForEach(phases) { phase in
+                    let calculation = phase.option == .pending ? withOptions : result
+                    let savedTotal = savedPhases.first { $0.id == phase.id }?.sales
                     GroupBox {
-                        DisclosureGroup(isExpanded: expansion(budget.id)) {
-                            VStack(alignment: .leading, spacing: 9) {
-                                if budget.phase.entries.isEmpty { Text("No line items").foregroundStyle(.secondary) }
-                                ForEach(budget.phase.entries) { entry in
-                                    HStack(spacing: 16) {
-                                        if entry.name.isEmpty { Text(entry.pricingTitle(in: locale)) }
-                                        else { Text(entry.name) }
-                                        if let freelancer = entry.freelancer {
-                                            Text(freelancer.name).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                        Spacer()
-                                        Text(entry.quantity.formatted(.number.locale(locale))).monospacedDigit()
-                                    }
+                        DisclosureGroup(isExpanded: expansion(phase.id)) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                lockedPhaseText("Included services", phase.scopes, language: language)
+                                lockedPhaseText("Deliverables", phase.deliverables, language: language)
+                                if phase.entries.isEmpty { Text("No line items").foregroundStyle(.secondary) }
+                                ForEach(phase.entries) { entry in
+                                    lockedCalculationLine(entry, net: calculation.lines[entry.id])
                                 }
                             }.padding(.top, 12)
                         } label: {
-                            LabeledContent(budget.phase.displayName(in: locale), value: euros(budget.sales)).fontWeight(.medium)
+                            HStack {
+                                Text(phase.displayName(in: locale)).fontWeight(.medium)
+                                if let option = phase.option {
+                                    Text(LocalizedStringKey(option.title)).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if let total = savedTotal ?? calculation.phases[phase.id] {
+                                    Text(lockedCurrency(total)).monospacedDigit()
+                                }
+                            }
                         }.padding(8)
                     }
                 }
                 ChangeOrdersView(estimate: $estimate)
             }.padding(.horizontal, Self.horizontalInset).padding(.vertical, 28)
         }
+    }
+
+    @ViewBuilder
+    private func lockedPhaseText(_ title: LocalizedStringKey, _ contents: [String: String]?, language: String) -> some View {
+        if let value = contents?[language] ?? contents?[language == "de" ? "en" : "de"], !value.isEmpty {
+            LabeledContent {
+                Text(InlineText.runs(value).map(\.text).joined()).textSelection(.enabled)
+            } label: {
+                Text(title)
+            }
+        }
+    }
+
+    private func lockedCalculationLine(_ entry: Entry, net: Decimal?) -> some View {
+        let quantity = entry.quantity.formatted(.number.locale(locale))
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(entry.costLineTitle(in: locale)).fontWeight(.medium)
+                Spacer()
+                if let net {
+                    LabeledContent("Net fee", value: lockedCurrency(net)).fixedSize().monospacedDigit()
+                }
+            }
+            HStack(spacing: 16) {
+                Text(entry.pricingTitle(in: locale))
+                LabeledContent("Days / qty", value: quantity).fixedSize()
+                if entry.pricing.supportsDayLength {
+                    LabeledContent("Hours / day", value: entry.effectiveHoursPerDay.formatted(.number.locale(locale))).fixedSize()
+                }
+                if entry.pricing == .producer {
+                    Text("Tiered")
+                } else {
+                    LabeledContent("Sell / unit", value: lockedCurrency(entry.rate)).fixedSize()
+                }
+                if features.costControlling {
+                    LabeledContent("Cost / unit", value: lockedCurrency(entry.cost)).fixedSize()
+                }
+            }.font(.callout).foregroundStyle(.secondary)
+        }.textSelection(.enabled)
+    }
+
+    private func lockedCurrency(_ amount: Decimal) -> String {
+        amount.formatted(.currency(code: "EUR").locale(locale))
     }
 
     private var editableCalculation: some View {
@@ -408,7 +490,7 @@ struct SheetView: View {
                     }.padding(10)
                 }
                 PricingEditor(estimate: $estimate)
-                if features.costControlling { ExternalCostsView(estimate: $estimate) }
+                if features.costControlling && !calculationOnly { ExternalCostsView(estimate: $estimate) }
                 Form {
                     RebatePercentField("Project rebate (%)", percent: $estimate.projectRebatePercent)
                         .help("Overrides the client rebate for this project. Enter 0 to waive it, or leave blank to use the client default.")
@@ -528,7 +610,7 @@ struct SheetView: View {
                     estimate.phases.append(phase)
                     expandedPhases.insert(phase.id)
                 }
-                ChangeOrdersView(estimate: $estimate)
+                if !calculationOnly { ChangeOrdersView(estimate: $estimate) }
             }.padding(.horizontal, Self.horizontalInset).padding(.vertical, 28)
         }.frame(minWidth: 900, minHeight: 480)
     }

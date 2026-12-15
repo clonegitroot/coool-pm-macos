@@ -168,6 +168,7 @@ struct InvoiceLedgerView: View {
                                 .help(Text(invoice.hasFullParties ? "Record a full reversal." : "The recipient and issuer details are required."))
                         }
                     }
+                    AdministratorDocumentButton(estimate: estimate, document: .issued(invoice.id), title: invoice.number)
                     Menu("Actions") {
                         if estimate.canUndoIssue(invoice) {
                             Button("Undo invoice creation…", role: .destructive) { undoCandidate = invoice }

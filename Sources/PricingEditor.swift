@@ -114,18 +114,20 @@ struct PricingEditor: View {
 }
 
 struct RateTierSummary: View {
+    @Environment(\.locale) private var locale
     let tiers: [RateTier]
 
     var body: some View {
+        let currency = Decimal.FormatStyle.Currency(code: "EUR", locale: locale)
         ScrollView(.horizontal) {
             HStack(spacing: 18) {
                 if tiers.count == 1, let flat = tiers.first {
-                    Text("Flat rate · \(euros(flat.rate)) per day")
+                    Text("Flat rate · \(flat.rate.formatted(currency)) per day")
                 } else {
                     ForEach(tiers.indices, id: \.self) { index in
                         let start = index == 0 ? 1 : (tiers[index - 1].lastDay ?? 0) + 1
                         let label = tiers[index].lastDay.map { "\(start)–\($0)" } ?? "\(start)+"
-                        Text("Days \(label) · \(euros(tiers[index].rate))")
+                        Text("Days \(label) · \(tiers[index].rate.formatted(currency))")
                     }
                 }
             }
@@ -295,18 +297,21 @@ struct ChangeOrdersView: View {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(change.title).font(.headline)
-                            Text(change.createdAt.formatted(date: .abbreviated, time: .omitted))
+                            Text(change.createdAt.formatted(.dateTime.day().month().year().locale(locale)))
                                 .font(.caption).foregroundStyle(.secondary)
                             if !change.notes.isEmpty {
                                 Text(change.notes).foregroundStyle(.secondary)
                             }
+                            if let quote = change.dayRateQuote {
+                                ChangeOrderRateDetails(quote: quote)
+                            }
                         }
                         Spacer()
-                        Text(euros(change.net)).monospacedDigit()
+                        Text(change.net.formatted(.currency(code: "EUR").locale(locale))).monospacedDigit()
                         Text(LocalizedStringKey(change.status.rawValue))
                             .foregroundStyle(.secondary)
                         if let decided = change.decidedAt {
-                            Text(decided.formatted(date: .abbreviated, time: .omitted))
+                            Text(decided.formatted(.dateTime.day().month().year().locale(locale)))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         if change.status == .pending {
@@ -327,7 +332,10 @@ struct ChangeOrdersView: View {
             }
         }
         .sheet(isPresented: $creating) {
-            ChangeOrderEditor(options: availableOptions, optionFees: estimate.calculate(includingPendingOptions: true).phases) { order in
+            ChangeOrderEditor(options: availableOptions,
+                              optionFees: estimate.calculate(includingPendingOptions: true).phases,
+                              startingDays: estimate.changeOrderStartingDays,
+                              rateTiers: estimate.rateTiers) { order in
                 estimate.changeOrders = (estimate.changeOrders ?? []) + [order]
             }.environment(\.locale, locale).environment(\.usageFeatures, features)
         }
@@ -339,21 +347,70 @@ struct ChangeOrdersView: View {
     }
 }
 
+private struct ChangeOrderRateDetails: View {
+    @Environment(\.locale) private var locale
+    let quote: ChangeOrder.DayRateQuote
+
+    var body: some View {
+        let number = Decimal.FormatStyle.number.locale(locale)
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Days already counted: \(quote.startingDays.formatted(number))")
+            ForEach(quote.tiers.indices, id: \.self) { index in
+                let days = quote.days(inTier: index)
+                if days > 0 {
+                    let rate = quote.tiers[index].rate.formatted(.currency(code: "EUR").locale(locale))
+                    Text("\(days.formatted(number)) × \(rate) per day")
+                }
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+    }
+}
+
 private struct ChangeOrderEditor: View {
     @Environment(\.usageFeatures) private var features
     @Environment(\.locale) private var locale
     let options: [Phase]
     let optionFees: [UUID: Decimal]
+    let startingDays: Decimal
+    let rateTiers: [RateTier]
     let save: (ChangeOrder) -> Void
     @State private var source: UUID?
     @State private var title = ""
     @State private var notes = ""
     @State private var fee: Decimal = 0
+    @State private var optionFee: Decimal = 0
+    @State private var useDayRates = false
+    @State private var additionalDays = ""
     @State private var internalCost: Decimal = 0
     @State private var vendorCost: Decimal = 0
     @Environment(\.dismiss) private var dismiss
 
+    private var quote: ChangeOrder.DayRateQuote? {
+        guard source == nil, useDayRates else { return nil }
+        let input = additionalDays.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = input.components(separatedBy: locale.decimalSeparator ?? ".")
+        let digitsOnly = parts.allSatisfy { part in
+            part.utf8.allSatisfy { (48...57).contains($0) }
+        }
+        let days = digitsOnly && parts.count <= 2
+            ? Decimal(string: parts.joined(separator: "."), locale: Locale(identifier: "en_US_POSIX"))
+            : nil
+        return ChangeOrder.DayRateQuote(startingDays: startingDays, addedDays: days ?? 0, tiers: rateTiers)
+    }
+
+    private var fixedFee: Decimal { source == nil ? fee : optionFee }
+
+    private var validPrice: Bool {
+        if let quote {
+            return quote.addedDays > 0 && !quote.net.isNaN && quote.net >= 0
+        }
+        return fixedFee >= 0 && fixedFee == cents(fixedFee)
+    }
+
     var body: some View {
+        let quote = quote
         VStack(alignment: .leading, spacing: 16) {
             Text("New change order").font(.title2.bold())
             Form {
@@ -366,12 +423,26 @@ private struct ChangeOrderEditor: View {
                 .onChange(of: source) {
                     if let option = options.first(where: { $0.id == source }) {
                         title = option.name
-                        fee = optionFees[option.id] ?? 0
+                        optionFee = optionFees[option.id] ?? 0
                     }
                 }
                 TextField("Title", text: $title)
                 TextField("Scope or approval reference", text: $notes, axis: .vertical).lineLimit(3...5)
-                TextField("Additional net fee (EUR)", value: $fee, format: .number)
+                if source == nil {
+                    Picker("Pricing", selection: $useDayRates) {
+                        Text("Fixed amount").tag(false)
+                        Text("Day rates").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if let quote {
+                    TextField("Additional days", text: $additionalDays)
+                    ChangeOrderRateDetails(quote: quote)
+                    LabeledContent("Additional net fee (EUR)",
+                                   value: quote.net.formatted(.currency(code: "EUR").locale(locale)))
+                } else {
+                    TextField("Additional net fee (EUR)", value: source == nil ? $fee : $optionFee, format: .number.locale(locale))
+                }
                 if source == nil && features.costControlling {
                     TextField("Planned internal cost (EUR)", value: $internalCost, format: .number)
                     TextField("Planned supplier cost (EUR)", value: $vendorCost, format: .number)
@@ -386,7 +457,7 @@ private struct ChangeOrderEditor: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                          [fee, internalCost, vendorCost].contains { $0 < 0 || $0 != cents($0) })
+                          !validPrice || [internalCost, vendorCost].contains { $0 < 0 || $0 != cents($0) })
             }
         }
         .padding(22)
@@ -412,6 +483,8 @@ private struct ChangeOrderEditor: View {
             if vendorCost > 0 { entries.append(Entry(name: "Supplier work", pricing: .expense, cost: vendorCost)) }
             phase = Phase(name: name, entries: entries)
         }
-        return ChangeOrder(sourcePhaseID: source, title: name, notes: notes, phase: phase, net: fee)
+        let quote = quote
+        return ChangeOrder(sourcePhaseID: source, title: name, notes: notes, phase: phase,
+                           net: quote?.net ?? fixedFee, dayRateQuote: quote)
     }
 }

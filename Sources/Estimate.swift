@@ -146,6 +146,10 @@ struct Entry: Identifiable, Codable {
         )
     }
 
+    func tierDays(countOverrides: Bool) -> Decimal {
+        pricing == .producer || (pricing == .override && countOverrides) ? quantity : 0
+    }
+
     func pricingTitle(in locale: Locale) -> String {
         pricingLabel ?? AppLanguage.text(pricing.titleKey, fallback: pricing.titleKey, locale: locale)
     }
@@ -180,6 +184,24 @@ struct ChangeOrder: Identifiable, Codable {
         case pending = "Pending", approved = "Approved", declined = "Declined"
     }
 
+    struct DayRateQuote: Codable {
+        let startingDays: Decimal
+        let addedDays: Decimal
+        let tiers: [RateTier]
+
+        var net: Decimal {
+            cents(RateTier.fee(tiers: tiers, through: startingDays + addedDays)
+                  - RateTier.fee(tiers: tiers, through: startingDays))
+        }
+
+        func days(inTier index: Int) -> Decimal {
+            let lower = index == 0 ? 0 : Decimal(tiers[index - 1].lastDay ?? 0)
+            let end = startingDays + addedDays
+            let upper = tiers[index].lastDay.map { min(end, Decimal($0)) } ?? end
+            return max(0, upper - max(lower, startingDays))
+        }
+    }
+
     var id = UUID()
     var createdAt = Date()
     var decidedAt: Date?
@@ -189,6 +211,7 @@ struct ChangeOrder: Identifiable, Codable {
     let notes: String
     let phase: Phase
     let net: Decimal
+    var dayRateQuote: DayRateQuote?
 }
 
 struct Totals {
@@ -260,6 +283,8 @@ struct Estimate: Codable {
     var timeRecords: [TimeRecord]?
     var commitments: [UUID: Decimal]?
     var completedCostLines: Set<UUID>?
+    var administratorHistory: [AdministratorHistoryEntry]?
+    var administratorRevisions: [AdministratorProposalRevision]?
     var acceptedProposalID: UUID?
     var lockedCalculationInputs: CalculationInputs?
     var billing: BillingSchedule?
@@ -328,6 +353,21 @@ struct Estimate: Codable {
     var billablePhases: [Phase] { phasesWithoutApprovedChanges.filter(\.includedInFee) }
     var pendingOptionPhases: [Phase] { phasesWithoutApprovedChanges.filter { $0.option == .pending } }
 
+    var changeOrderStartingDays: Decimal {
+        let basis = calculationBasis
+        var days = calculate().tierDays
+        for change in approvedChanges {
+            if let quote = change.dayRateQuote {
+                days += quote.addedDays
+            } else if change.sourcePhaseID != nil {
+                for entry in change.phase.entries {
+                    days += entry.tierDays(countOverrides: basis.countOverrides)
+                }
+            }
+        }
+        return days
+    }
+
     mutating func decideChange(id: UUID, status: ChangeOrder.Status, on date: Date = .now) {
         guard status != .pending, let index = changeOrders?.firstIndex(where: { $0.id == id }),
               changeOrders?[index].status == .pending else { return }
@@ -361,11 +401,11 @@ struct Estimate: Codable {
         var phases: [UUID: Decimal] = [:]
         var totals = Totals()
         var rebate: Decimal = 0
+        var tierDays: Decimal = 0
     }
 
     func calculate(includingPendingOptions: Bool = false) -> Calculation {
         var result = Calculation()
-        var days: Decimal = 0
         let activePhases = billablePhases + (includingPendingOptions ? pendingOptionPhases : [])
         let basis = calculationBasis
         let tiers = basis.rateTiers
@@ -374,14 +414,14 @@ struct Estimate: Codable {
         for phase in activePhases {
             for line in phase.entries {
                 let units = line.quantity
+                let days = result.tierDays
                 let sales: Decimal
                 if line.pricing == .producer {
                     sales = RateTier.fee(tiers: tiers, through: days + units) - RateTier.fee(tiers: tiers, through: days)
-                    days += units
                 } else {
                     sales = units * line.rate
-                    if line.pricing == .override && basis.countOverrides { days += units }
                 }
+                result.tierDays += line.tierDays(countOverrides: basis.countOverrides)
                 let rounded = cents(sales)
                 var net = rounded
                 if !line.externalCost, rebateFraction > 0 {
